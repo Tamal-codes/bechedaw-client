@@ -63,7 +63,7 @@ export default function WhyChooseBechedaw() {
   return (
     <section
       aria-labelledby="why-bechedaw-title"
-      className="relative isolate overflow-hidden bg-gradient-to-b from-white via-brand-50/50 to-brand-50/80 pb-32 pt-10 sm:pb-40 sm:pt-12 lg:pb-44 lg:pt-14"
+      className="relative isolate overflow-hidden bg-gradient-to-b from-white via-brand-50/50 to-brand-50/80 pb-14 pt-10 sm:pb-16 sm:pt-12 lg:pb-20 lg:pt-14"
     >
       {/* Soft texture + ambient color so the section feels distinct from the white steps above */}
       <div
