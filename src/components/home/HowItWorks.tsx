@@ -54,7 +54,7 @@ export default function HowItWorks() {
   return (
     <section
       aria-labelledby="how-it-works-title"
-      className="relative isolate overflow-hidden bg-white pb-32 pt-6 sm:pb-40 sm:pt-10 lg:pb-48 lg:pt-12"
+      className="relative isolate overflow-hidden bg-white pb-14 pt-6 sm:pb-16 sm:pt-10 lg:pb-20 lg:pt-12"
     >
       {/* Subtle top wash so the section blends out of the hero */}
       <div
