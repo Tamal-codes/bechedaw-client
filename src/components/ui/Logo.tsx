@@ -41,7 +41,7 @@ export function Logo({
             isLight ? "text-white" : "text-ink"
           }`}
         >
-          bechedaw
+          Bechedaw
           <span className={isLight ? "text-brand-300" : "text-brand-600"}>
             .com
           </span>
