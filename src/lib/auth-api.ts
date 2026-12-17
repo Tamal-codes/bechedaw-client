@@ -149,8 +149,54 @@ export function signIn(input: SignInInput) {
   return authRequest<AuthResponse>("/sign-in/email", input);
 }
 
-export function signUp(input: SignUpInput) {
-  return authRequest<AuthResponse>("/sign-up/email", input);
+async function uploadProfileImage(dataUrl: string): Promise<string> {
+  const apiKey = process.env.NEXT_PUBLIC_IMGBB_API_KEY;
+  if (!apiKey) {
+    throw new AuthApiError(
+      "Image upload isn't configured. Please contact support.",
+      500,
+      "UPLOAD_NOT_CONFIGURED",
+    );
+  }
+
+  const base64 = dataUrl.includes(",") ? dataUrl.split(",")[1] : dataUrl;
+  const formData = new FormData();
+  formData.append("image", base64);
+
+  let response: Response;
+  try {
+    response = await fetch(`https://api.imgbb.com/1/upload?key=${apiKey}`, {
+      method: "POST",
+      body: formData,
+    });
+  } catch {
+    throw new AuthApiError(
+      "We couldn't upload your photo. Check your connection and try again.",
+      0,
+      "NETWORK_ERROR",
+    );
+  }
+
+  const result = await response.json().catch(() => null);
+  const url: string | undefined = result?.data?.url;
+   
+
+  if (!response.ok || !url) {
+    throw new AuthApiError(
+      "We couldn't upload your photo. Please try a different image.",
+      response.status || 500,
+      "UPLOAD_FAILED",
+    );
+  }
+  return url;
+}
+
+export async function signUp(input: SignUpInput) {
+  const imageUrl = await uploadProfileImage(input.image);
+  return authRequest<AuthResponse>("/sign-up/email", {
+    ...input,
+    image: imageUrl,
+  });
 }
 
 export function isEmailTakenError(error: AuthApiError) {
