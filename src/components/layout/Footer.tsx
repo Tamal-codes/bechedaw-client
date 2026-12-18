@@ -40,13 +40,13 @@ const CONTACT_DETAILS = [
   },
   {
     icon: Mail,
-    label: "hello@bechedaw.com",
-    href: "mailto:hello@bechedaw.com",
+    label: "tohidulislamtamal@gmail.com",
+    href: "mailto:tohidulislamtamal@gmail.com",
   },
   {
     icon: Phone,
-    label: "+880 1700-000 000",
-    href: "tel:+8801700000000",
+    label: "01780319876",
+    href: "tel:+8801780319876",
   },
 ];
 

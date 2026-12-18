@@ -92,11 +92,11 @@ export default function AboutValues() {
                     that makes local buying and selling feel personal again.
                   </p>
                   <a
-                    href="mailto:hello@bechedaw.com"
-                    className="mt-3 inline-flex items-center gap-1.5 rounded-full text-sm font-semibold text-brand-700 transition hover:text-brand-800 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-brand-600/20"
+                    href="mailto:tohidulislamtamal@gmail.com"
+                    className="mt-3 inline-flex items-center gap-1.5 break-all rounded-full text-sm font-semibold text-brand-700 transition hover:text-brand-800 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-brand-600/20"
                   >
-                    <Mail className="size-4" aria-hidden="true" />
-                    hello@bechedaw.com
+                    <Mail className="size-4 shrink-0" aria-hidden="true" />
+                    tohidulislamtamal@gmail.com
                   </a>
                 </div>
               </div>
