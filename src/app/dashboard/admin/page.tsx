@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
-import SampleOverview from "@/components/dashboard/SampleOverview";
+import AdminOverviewView from "@/components/dashboard/admin/AdminOverviewView";
+import { requireRole } from "@/lib/guards";
 
 export const instant = false;
 
@@ -7,6 +8,7 @@ export const metadata: Metadata = {
   title: "Admin Overview",
 };
 
-export default function AdminOverviewPage() {
-  return <SampleOverview role="admin" />;
+export default async function AdminOverviewPage() {
+  await requireRole(["admin"]);
+  return <AdminOverviewView />;
 }

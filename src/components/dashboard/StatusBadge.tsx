@@ -5,6 +5,7 @@ export type StatusBadgeKind =
   | "payment"
   | "listing"
   | "seller"
+  | "transaction"
   | "auto";
 
 type BadgeTone =
@@ -79,6 +80,12 @@ const STATUS_TONES: Record<
     approved: "emerald",
     rejected: "rose",
     suspended: "rose",
+  },
+  transaction: {
+    completed: "emerald",
+    pending: "amber",
+    failed: "rose",
+    refunded: "slate",
   },
 };
 

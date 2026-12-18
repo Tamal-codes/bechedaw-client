@@ -28,6 +28,8 @@ type ImageUploadFieldProps = {
   variant?: "avatar" | "document";
   required?: boolean;
   disabled?: boolean;
+  /** Overrides the empty-state dropzone heading (defaults to the variant copy). */
+  uploadTitle?: string;
   /** Lets a parent form disable its submit button while an upload is running. */
   onUploadingChange?: (uploading: boolean) => void;
 };
@@ -46,6 +48,7 @@ export default function ImageUploadField({
   variant = "document",
   required = true,
   disabled = false,
+  uploadTitle,
   onUploadingChange,
 }: ImageUploadFieldProps) {
   const inputRef = useRef<HTMLInputElement>(null);
@@ -216,9 +219,10 @@ export default function ImageUploadField({
             <span className="text-sm font-semibold text-ink">
               {uploading
                 ? "Uploading your image…"
-                : variant === "avatar"
-                  ? "Upload a profile photo"
-                  : "Upload your NID or business document"}
+                : (uploadTitle ??
+                  (variant === "avatar"
+                    ? "Upload a profile photo"
+                    : "Upload your NID or business document"))}
             </span>
             <span className="max-w-xs text-xs leading-relaxed text-slate-500">
               Click to browse — JPG, PNG or WebP up to 5 MB.
