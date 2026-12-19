@@ -1,4 +1,5 @@
 import HeroBanner from "@/components/home/HeroBanner";
+import FeaturedListings from "@/components/home/FeaturedListings";
 import HowItWorks from "@/components/home/HowItWorks";
 import WhyChooseBechedaw from "@/components/home/WhyChooseBechedaw";
 import CommunityTestimonials from "@/components/home/CommunityTestimonials";
@@ -12,6 +13,7 @@ export default function Home() {
       <Navbar />
       <main className="flex-1 pb-16 sm:pb-20">
         <HeroBanner />
+        <FeaturedListings />
         <HowItWorks />
         <WhyChooseBechedaw />
         <div className="bg-gradient-to-b from-brand-50/80 via-white to-white">

@@ -1,3 +1,4 @@
+
 "use client";
 
 import { authClient } from "@/lib/auth-client";
@@ -45,10 +46,6 @@ type ApiEnvelope<T> = {
   code?: string;
 };
 
-/**
- * BetterAuth's JWT plugin exposes `/token` on the client proxy. The type helper
- * in this version doesn't surface it, so we call it through a narrow cast.
- */
 async function getJwtToken(): Promise<string | null> {
   const client = authClient as unknown as TokenCapableClient;
   if (typeof client.token !== "function") return null;
@@ -182,10 +179,11 @@ export async function apiFetch<T>(
     const serverMessage = errorPayload.message ?? errorPayload.error;
     const code = errorPayload.code;
 
-    throw new ApiError(friendlyHttpMessage(response.status, serverMessage, code), response.status, {
-      code,
-      details: errorPayload.errors ?? errorPayload,
-    });
+    throw new ApiError(
+      friendlyHttpMessage(response.status, serverMessage, code),
+      response.status,
+      { code, details: errorPayload.errors ?? errorPayload },
+    );
   }
 
   if (payload && typeof payload === "object" && !Array.isArray(payload)) {
@@ -214,12 +212,108 @@ export async function apiFetch<T>(
 }
 
 /**
- * The backend is still being built, so read-style services fall back to marked
- * mock data when the API is unreachable, missing, or temporarily failing.
- * Real validation/auth errors (400/401/403/409/422/429) still surface.
+ * Public GET request.
+ * Does not send authentication tokens or cookies.
+ */
+export async function apiGet<T>(path: string): Promise<T> {
+  const url = `${API_BASE_URL}${path.startsWith("/") ? path : `/${path}`}`;
+
+  let response: Response;
+  let text: string;
+
+  try {
+    response = await fetch(url, {
+      method: "GET",
+      headers: {
+        Accept: "application/json",
+      },
+      credentials: "omit",
+      cache: "no-store",
+    });
+
+    text = await response.text();
+  } catch {
+    throw new ApiError(
+      "Unable to connect to the server. Please check your internet connection and try again.",
+      0,
+      { code: "NETWORK_ERROR" },
+    );
+  }
+
+  let payload: unknown = null;
+
+  if (text) {
+    try {
+      payload = JSON.parse(text);
+    } catch {
+      if (response.ok) {
+        throw new ApiError(
+          "Invalid server response. Please try again.",
+          response.status,
+          { code: "INVALID_RESPONSE" },
+        );
+      }
+    }
+  }
+
+  if (!response.ok) {
+    const errorPayload = (payload ?? {}) as {
+      message?: string;
+      error?: string;
+      code?: string;
+      errors?: unknown;
+    };
+
+    throw new ApiError(
+      friendlyHttpMessage(
+        response.status,
+        errorPayload.message ?? errorPayload.error,
+        errorPayload.code,
+      ),
+      response.status,
+      {
+        code: errorPayload.code,
+        details: errorPayload.errors ?? errorPayload,
+      },
+    );
+  }
+
+  if (payload === null) {
+    throw new ApiError(
+      "The server returned an empty response.",
+      response.status,
+      { code: "EMPTY_RESPONSE" },
+    );
+  }
+
+  if (
+    typeof payload === "object" &&
+    !Array.isArray(payload)
+  ) {
+    const envelope = payload as ApiEnvelope<T>;
+
+    if (envelope.success === false) {
+      throw new ApiError(
+        envelope.message || "Failed to load data.",
+        response.status,
+        { code: envelope.code, details: payload },
+      );
+    }
+
+    if ("success" in envelope || "data" in envelope) {
+      return envelope.data as T;
+    }
+  }
+
+  return payload as T;
+}
+
+/**
+ * Used by existing read services that support mock fallbacks.
  */
 export function isMockableApiError(error: unknown): error is ApiError {
   if (!(error instanceof ApiError)) return false;
+
   return (
     error.status === 0 ||
     error.status === 404 ||
