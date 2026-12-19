@@ -27,8 +27,6 @@ import type {
   AdminOrdersQuery,
   AdminReview,
   AdminRole,
-  AdminSeller,
-  AdminSellersQuery,
   AdminSellerStatus,
   AdminStats,
   AdminTransaction,
@@ -48,6 +46,26 @@ import type {
   PaginationMeta,
   PaymentStatus,
 } from "@/lib/types/user";
+
+export type SellerRowStatus = "pending" | "approved" | "rejected";
+
+export type SellerRowSource = "registration" | "application";
+
+export type SellerRow = {
+  userId: string;
+  name: string;
+  email: string;
+  image: string | null;
+  phone: string;
+  isBanned: boolean;
+  sellerStatus: SellerRowStatus;
+  source: SellerRowSource;
+  businessName: string;
+  businessDescription: string;
+  nidOrDocument: string | null;
+  applicationId: string | null;
+  createdAt: string;
+};
 
 /**
  * TEMPORARY PREVIEW FALLBACKS
@@ -433,49 +451,44 @@ function normalizeAdminUser(raw: unknown, index: number): AdminUser {
   };
 }
 
-function normalizeAdminSeller(raw: unknown, index: number): AdminSeller {
+function normalizeSellerRowStatus(value: unknown): SellerRowStatus {
+  const status = toText(value).trim().toLowerCase();
+  if (status === "approved" || status === "rejected") return status;
+  return "pending";
+}
+
+function normalizeSellerRowSource(value: unknown): SellerRowSource {
+  return toText(value).trim().toLowerCase() === "registration"
+    ? "registration"
+    : "application";
+}
+
+function normalizeSellerRow(raw: unknown): SellerRow {
   const value = asRecord(raw);
-  const listingsRaw = Array.isArray(value.listings) ? value.listings : [];
-  const salesRaw = Array.isArray(value.recentSales ?? value.salesList)
-    ? ((value.recentSales ?? value.salesList) as unknown[])
-    : [];
-  const listings = listingsRaw.map(normalizeAdminListing);
 
   return {
-    id: toText(value.id, `seller_${index}`),
-    userId: value.userId ? toText(value.userId) : undefined,
-    name: toText(value.name, "Seller"),
-    businessName: toText(value.businessName ?? value.storeName, "Storefront"),
-    businessDescription: toText(
-      value.businessDescription ?? value.description,
-      "No business description provided.",
-    ),
+    userId: toText(value.userId ?? value.id ?? value._id),
+    name: toText(value.name, "Unnamed seller"),
     email: toText(value.email, "No email"),
-    phone: value.phone ? toText(value.phone) : undefined,
     image:
-      typeof value.image === "string" || value.image === null
+      typeof value.image === "string" && value.image.trim()
         ? value.image
         : null,
-    documentUrl: toText(
-      value.documentUrl ?? value.nidOrDocument ?? value.document,
-    ),
-    status: toBoolean(value.isSuspended)
-      ? "suspended"
-      : normalizeSellerStatus(value.status),
-    rejectionReason: value.rejectionReason
-      ? toText(value.rejectionReason)
-      : null,
-    submittedAt: toText(
-      value.submittedAt ?? value.createdAt,
-      new Date(0).toISOString(),
-    ),
-    approvedAt: value.approvedAt ? toText(value.approvedAt) : null,
-    suspendedAt: value.suspendedAt ? toText(value.suspendedAt) : null,
-    listingCount: toNumber(value.listingCount) || listings.length,
-    sales: toNumber(value.sales ?? value.salesCount),
-    revenue: toNumber(value.revenue),
-    listings,
-    recentSales: salesRaw.map(normalizeAdminOrder),
+    phone: toText(value.phone),
+    isBanned: toBoolean(value.isBanned),
+    sellerStatus: normalizeSellerRowStatus(value.sellerStatus),
+    source: normalizeSellerRowSource(value.source),
+    businessName: toText(value.businessName),
+    businessDescription: toText(value.businessDescription),
+    nidOrDocument:
+      typeof value.nidOrDocument === "string" && value.nidOrDocument.trim()
+        ? value.nidOrDocument
+        : null,
+    applicationId:
+      value.applicationId === null || value.applicationId === undefined
+        ? null
+        : toText(value.applicationId) || null,
+    createdAt: toText(value.createdAt, new Date(0).toISOString()),
   };
 }
 
@@ -642,18 +655,6 @@ function findMockUser(id: string): AdminUser {
     );
   }
   return user;
-}
-
-function findMockSeller(id: string): AdminSeller {
-  const seller = MOCK_ADMIN_SELLERS.find((item) => item.id === id);
-  if (!seller) {
-    throw new ApiError(
-      "We couldn't find that seller application.",
-      404,
-      { code: "SELLER_NOT_FOUND" },
-    );
-  }
-  return seller;
 }
 
 function findMockListing(id: string): AdminListing {
@@ -873,153 +874,36 @@ export async function promoteAdminUser(
   );
 }
 
-export async function getAdminSellers({
-  status = "all",
-}: AdminSellersQuery = {}): Promise<ServiceResult<AdminSeller[]>> {
+export async function getSellers(
+  status?: SellerRowStatus,
+): Promise<SellerRow[]> {
   const query = new URLSearchParams();
-  if (status !== "all") query.set("status", status);
+  if (status) query.set("status", status);
+  const suffix = query.toString() ? `?${query.toString()}` : "";
+  const raw = await apiFetch<unknown>(`/admin/sellers${suffix}`);
+  return extractList(raw, ["sellers"]).map(normalizeSellerRow);
+}
 
-  return withMock(
-    async () => {
-      const suffix = query.toString() ? `?${query.toString()}` : "";
-      const raw = await apiFetch<unknown>(`/admin/sellers${suffix}`);
-      return extractList(raw, ["sellers"]).map(normalizeAdminSeller);
-    },
-    () => {
-      refreshMockAdminDerived();
-      const filtered =
-        status === "all"
-          ? MOCK_ADMIN_SELLERS
-          : MOCK_ADMIN_SELLERS.filter((seller) => seller.status === status);
-      return clone(filtered);
-    },
+export async function approveSeller(userId: string): Promise<void> {
+  await apiFetch<unknown>(
+    `/admin/sellers/${encodeURIComponent(userId)}/approve`,
+    { method: "PATCH" },
   );
 }
 
-export async function approveAdminSeller(
-  id: string,
+export async function rejectSeller(
+  userId: string,
   reason?: string,
-): Promise<ServiceResult<AdminSeller | null>> {
-  return withMock(
-    async () => {
-      const raw = await apiFetch<unknown>(
-        `/admin/sellers/${encodeURIComponent(id)}/approve`,
-        { method: "PATCH", body: reason ? { reason } : undefined },
-      );
-      return raw ? normalizeAdminSeller(raw, 0) : null;
-    },
-    () => {
-      const seller = findMockSeller(id);
-      const now = new Date().toISOString();
-      seller.status = "approved";
-      seller.rejectionReason = null;
-      seller.approvedAt = now;
-      seller.suspendedAt = null;
+): Promise<void> {
+  const trimmedReason = reason?.trim() || undefined;
 
-      const user = MOCK_ADMIN_USERS.find(
-        (item) => item.id === seller.userId || item.email === seller.email,
-      );
-      if (user) {
-        user.role = "seller";
-        user.sellerStatus = "approved";
-      }
-
-      refreshMockAdminDerived();
-      return clone(seller);
+  await apiFetch<unknown>(
+    `/admin/sellers/${encodeURIComponent(userId)}/reject`,
+    {
+      method: "PATCH",
+      body: { reason: trimmedReason },
     },
   );
-}
-
-export async function rejectAdminSeller(
-  id: string,
-  reason: string,
-): Promise<ServiceResult<AdminSeller | null>> {
-  const trimmedReason = reason.trim();
-  if (!trimmedReason) {
-    throw new ApiError(
-      "Please include a short reason so the applicant knows what to fix.",
-      400,
-      { code: "REJECTION_REASON_REQUIRED" },
-    );
-  }
-
-  return withMock(
-    async () => {
-      const raw = await apiFetch<unknown>(
-        `/admin/sellers/${encodeURIComponent(id)}/reject`,
-        { method: "PATCH", body: { reason: trimmedReason } },
-      );
-      return raw ? normalizeAdminSeller(raw, 0) : null;
-    },
-    () => {
-      const seller = findMockSeller(id);
-      seller.status = "rejected";
-      seller.rejectionReason = trimmedReason;
-      seller.approvedAt = null;
-      seller.suspendedAt = null;
-
-      const user = MOCK_ADMIN_USERS.find(
-        (item) => item.id === seller.userId || item.email === seller.email,
-      );
-      if (user) {
-        user.role = "user";
-        user.sellerStatus = "rejected";
-      }
-
-      refreshMockAdminDerived();
-      return clone(seller);
-    },
-  );
-}
-
-export async function suspendAdminSeller(
-  id: string,
-): Promise<ServiceResult<AdminSeller | null>> {
-  return withMock(
-    async () => {
-      const raw = await apiFetch<unknown>(
-        `/admin/sellers/${encodeURIComponent(id)}/suspend`,
-        { method: "PATCH" },
-      );
-      return raw ? normalizeAdminSeller(raw, 0) : null;
-    },
-    () => {
-      const seller = findMockSeller(id);
-      seller.status = "suspended";
-      seller.suspendedAt = new Date().toISOString();
-
-      const user = MOCK_ADMIN_USERS.find(
-        (item) => item.id === seller.userId || item.email === seller.email,
-      );
-      if (user) {
-        user.role = "seller";
-        user.sellerStatus = "suspended";
-      }
-
-      refreshMockAdminDerived();
-      return clone(seller);
-    },
-  );
-}
-
-/**
- * Bans the seller's linked user account and suspends their storefront.
- * Composes the existing ban-user and suspend-seller endpoints.
- */
-export async function banAdminSeller(
-  seller: AdminSeller,
-): Promise<ServiceResult<boolean>> {
-  if (!seller.userId) {
-    throw new ApiError(
-      "This seller isn't linked to a user account, so it can only be suspended.",
-      400,
-      { code: "SELLER_HAS_NO_USER" },
-    );
-  }
-
-  const banned = await banAdminUser(seller.userId);
-  const suspended = await suspendAdminSeller(seller.id);
-  return { data: true, isMock: banned.isMock || suspended.isMock };
 }
 
 function compareListings(

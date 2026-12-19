@@ -1,8 +1,6 @@
 
 "use client";
 
-import { authClient } from "@/lib/auth-client";
-
 const API_BASE_URL = (
   process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:5000/api"
 ).replace(/\/+$/, "");
@@ -29,14 +27,9 @@ export type ApiFetchOptions = Omit<RequestInit, "body"> & {
   body?: unknown;
 };
 
-type TokenResult = {
-  data?: { token?: string | null } | null;
+type TokenPayload = {
   token?: string | null;
-  error?: { message?: string } | null;
-};
-
-type TokenCapableClient = {
-  token?: () => Promise<TokenResult>;
+  data?: { token?: string | null } | null;
 };
 
 type ApiEnvelope<T> = {
@@ -46,16 +39,82 @@ type ApiEnvelope<T> = {
   code?: string;
 };
 
-async function getJwtToken(): Promise<string | null> {
-  const client = authClient as unknown as TokenCapableClient;
-  if (typeof client.token !== "function") return null;
+const TOKEN_ENDPOINT = "/api/auth/token";
+const TOKEN_CACHE_TTL_MS = 4 * 60 * 1000;
+const SESSION_EXPIRED_MESSAGE =
+  "Your session has expired. Please log in again.";
 
+let cachedToken: { token: string; expiresAt: number } | null = null;
+let pendingTokenRequest: Promise<string> | null = null;
+let tokenCacheVersion = 0;
+
+function sessionExpiredError(): ApiError {
+  return new ApiError(SESSION_EXPIRED_MESSAGE, 401, {
+    code: "UNAUTHORIZED",
+  });
+}
+
+function clearTokenCache() {
+  tokenCacheVersion += 1;
+  cachedToken = null;
+  pendingTokenRequest = null;
+}
+
+async function requestJwtToken(): Promise<string> {
+  let response: Response;
   try {
-    const result = await client.token.call(authClient);
-    return result?.data?.token ?? result?.token ?? null;
+    response = await fetch(TOKEN_ENDPOINT, {
+      credentials: "include",
+      cache: "no-store",
+    });
   } catch {
-    return null;
+    throw sessionExpiredError();
   }
+
+  if (!response.ok) {
+    throw sessionExpiredError();
+  }
+
+  let payload: TokenPayload | null = null;
+  try {
+    payload = (await response.json()) as TokenPayload;
+  } catch {
+    payload = null;
+  }
+
+  const token = payload?.token ?? payload?.data?.token ?? null;
+  if (typeof token !== "string" || !token.trim()) {
+    throw sessionExpiredError();
+  }
+
+  return token;
+}
+
+async function getJwtToken(): Promise<string> {
+  if (cachedToken && cachedToken.expiresAt > Date.now()) {
+    return cachedToken.token;
+  }
+
+  if (!pendingTokenRequest) {
+    const version = tokenCacheVersion;
+    pendingTokenRequest = requestJwtToken()
+      .then((token) => {
+        if (version === tokenCacheVersion) {
+          cachedToken = {
+            token,
+            expiresAt: Date.now() + TOKEN_CACHE_TTL_MS,
+          };
+        }
+        return token;
+      })
+      .finally(() => {
+        if (version === tokenCacheVersion) {
+          pendingTokenRequest = null;
+        }
+      });
+  }
+
+  return pendingTokenRequest;
 }
 
 function friendlyHttpMessage(
@@ -124,11 +183,9 @@ export async function apiFetch<T>(
   options: ApiFetchOptions = {},
 ): Promise<T> {
   const { body, headers: optionHeaders, ...rest } = options;
-  const token = await getJwtToken();
   const headers = new Headers(optionHeaders);
 
   headers.set("Accept", "application/json");
-  if (token) headers.set("Authorization", `Bearer ${token}`);
 
   let serializedBody: BodyInit | undefined;
   if (body !== undefined && body !== null) {
@@ -142,20 +199,37 @@ export async function apiFetch<T>(
 
   const url = `${API_BASE_URL}${path.startsWith("/") ? path : `/${path}`}`;
 
-  let response: Response;
-  try {
-    response = await fetch(url, {
-      ...rest,
-      headers,
-      body: serializedBody,
-      credentials: "include",
-    });
-  } catch {
-    throw new ApiError(
-      "We couldn't reach the server. Check your connection and try again.",
-      0,
-      { code: "NETWORK_ERROR" },
-    );
+  async function sendRequest(token: string): Promise<Response> {
+    const requestHeaders = new Headers(headers);
+    requestHeaders.set("Authorization", `Bearer ${token}`);
+
+    try {
+      return await fetch(url, {
+        ...rest,
+        headers: requestHeaders,
+        body: serializedBody,
+        credentials: "include",
+      });
+    } catch {
+      throw new ApiError(
+        "We couldn't reach the server. Check your connection and try again.",
+        0,
+        { code: "NETWORK_ERROR" },
+      );
+    }
+  }
+
+  let token = await getJwtToken();
+  let response = await sendRequest(token);
+
+  if (response.status === 401) {
+    clearTokenCache();
+    token = await getJwtToken();
+    response = await sendRequest(token);
+
+    if (response.status === 401) {
+      clearTokenCache();
+    }
   }
 
   const text = await response.text();

@@ -337,47 +337,47 @@ export async function updateMyProfile(
   );
 }
 
-export async function getMySellerApplication(): Promise<
-  ServiceResult<SellerApplication | null>
-> {
-  return withMock(
-    async () => {
-      const raw = await apiFetch<SellerApplication | null>(
-        "/seller-applications/me",
-      );
-      return raw?.status ? raw : null;
-    },
-    () => null,
-  );
+export async function getMyApplication(): Promise<SellerApplication | null> {
+  const raw = await apiFetch<SellerApplication | null>("/seller-applications/me");
+  if (!raw) return null;
+
+  return {
+    _id: raw._id ?? "",
+    businessName: raw.businessName ?? "",
+    businessDescription: raw.businessDescription ?? "",
+    nidOrDocument: raw.nidOrDocument ?? "",
+    status: raw.status ?? "pending",
+    rejectionReason: raw.rejectionReason,
+    createdAt: raw.createdAt ?? new Date().toISOString(),
+  };
 }
 
-export async function submitSellerApplication(
+export async function submitApplication(
   input: SellerApplicationInput,
-): Promise<ServiceResult<SellerApplication>> {
-  return withMock(
-    async () => {
-      const raw = await apiFetch<SellerApplication | null>(
-        "/seller-applications",
-        { method: "POST", body: input },
-      );
-      return (
-        raw ?? {
-          id: `app_${Date.now()}`,
-          ...input,
-          status: "pending",
-          createdAt: new Date().toISOString(),
-          updatedAt: new Date().toISOString(),
-        }
-      );
-    },
-    () => ({
-      id: `app_mock_${Date.now()}`,
+): Promise<SellerApplication> {
+  const raw = await apiFetch<SellerApplication | null>("/seller-applications", {
+    method: "POST",
+    body: input,
+  });
+
+  if (!raw) {
+    return {
+      _id: `app_${Date.now()}`,
       ...input,
       status: "pending",
       createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-    }),
-  );
+    };
+  }
+
+  return {
+    _id: raw._id ?? `app_${Date.now()}`,
+    businessName: raw.businessName ?? input.businessName,
+    businessDescription: raw.businessDescription ?? input.businessDescription,
+    nidOrDocument: raw.nidOrDocument ?? input.nidOrDocument,
+    status: raw.status ?? "pending",
+    rejectionReason: raw.rejectionReason,
+    createdAt: raw.createdAt ?? new Date().toISOString(),
+  };
 }
 
 export async function getWishlist(): Promise<

@@ -41,8 +41,11 @@ type CloudinaryResponse = {
  * Requires NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME and
  * NEXT_PUBLIC_CLOUDINARY_UPLOAD_PRESET in the client environment.
  */
-export async function uploadImage(file: File): Promise<string> {
-  const fileError = validateImageFile(file);
+export async function uploadImage(
+  file: File,
+  options: { maxBytes?: number } = {},
+): Promise<string> {
+  const fileError = validateImageFile(file, options);
   if (fileError) throw new UploadError(fileError);
 
   const cloudName = process.env.NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME?.trim();

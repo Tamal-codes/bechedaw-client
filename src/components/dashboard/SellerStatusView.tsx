@@ -21,7 +21,7 @@ import {
   primaryButtonClass,
   secondaryButtonClass,
 } from "@/components/dashboard/styles";
-import { getMySellerApplication } from "@/lib/services/user";
+import { getMyApplication } from "@/lib/services/user";
 import { cn } from "@/lib/format";
 
 function UnderReviewIllustration() {
@@ -177,10 +177,10 @@ export default function SellerStatusView({
 
     let cancelled = false;
 
-    getMySellerApplication()
-      .then((result) => {
+    getMyApplication()
+      .then((application) => {
         if (cancelled) return;
-        const reason = result.data?.rejectionReason?.trim();
+        const reason = application?.rejectionReason?.trim();
         setReasonState({ state: "done", reason: reason || null });
       })
       .catch(() => {

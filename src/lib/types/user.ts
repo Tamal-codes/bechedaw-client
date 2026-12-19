@@ -135,14 +135,13 @@ export type UpdateProfileInput = {
 export type SellerApplicationStatus = "pending" | "approved" | "rejected";
 
 export type SellerApplication = {
-  id?: string;
+  _id: string;
   businessName: string;
   businessDescription: string;
   nidOrDocument: string;
   status: SellerApplicationStatus;
   rejectionReason?: string | null;
-  createdAt?: string;
-  updatedAt?: string;
+  createdAt: string;
 };
 
 export type SellerApplicationInput = {

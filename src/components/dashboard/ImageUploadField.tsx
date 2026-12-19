@@ -13,6 +13,7 @@ import { toast } from "sonner";
 import { cn } from "@/lib/format";
 import {
   ACCEPTED_IMAGE_TYPES,
+  MAX_IMAGE_UPLOAD_BYTES,
   uploadImage,
   validateImageFile,
   type UploadError,
@@ -30,6 +31,8 @@ type ImageUploadFieldProps = {
   disabled?: boolean;
   /** Overrides the empty-state dropzone heading (defaults to the variant copy). */
   uploadTitle?: string;
+  /** Maximum upload size in bytes (defaults to MAX_IMAGE_UPLOAD_BYTES). */
+  maxBytes?: number;
   /** Lets a parent form disable its submit button while an upload is running. */
   onUploadingChange?: (uploading: boolean) => void;
 };
@@ -49,6 +52,7 @@ export default function ImageUploadField({
   required = true,
   disabled = false,
   uploadTitle,
+  maxBytes = MAX_IMAGE_UPLOAD_BYTES,
   onUploadingChange,
 }: ImageUploadFieldProps) {
   const inputRef = useRef<HTMLInputElement>(null);
@@ -69,7 +73,7 @@ export default function ImageUploadField({
     event.target.value = "";
     if (!file) return;
 
-    const validationError = validateImageFile(file);
+    const validationError = validateImageFile(file, { maxBytes });
     if (validationError) {
       setUploadError(validationError);
       toast.error(validationError);
@@ -80,7 +84,7 @@ export default function ImageUploadField({
     setUploading(true);
     onUploadingChange?.(true);
     try {
-      const url = await uploadImage(file);
+      const url = await uploadImage(file, { maxBytes });
       onChange(url);
       toast.success(
         variant === "avatar"
@@ -225,7 +229,8 @@ export default function ImageUploadField({
                     : "Upload your NID or business document"))}
             </span>
             <span className="max-w-xs text-xs leading-relaxed text-slate-500">
-              Click to browse — JPG, PNG or WebP up to 5 MB.
+              Click to browse — JPG, PNG or WebP up to{" "}
+              {Math.round(maxBytes / (1024 * 1024))} MB.
             </span>
           </label>
         )}

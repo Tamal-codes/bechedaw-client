@@ -18,7 +18,6 @@ import {
 import Link from "next/link";
 import { useEffect, useState, type FormEvent } from "react";
 import { toast } from "sonner";
-import DemoDataNotice from "@/components/dashboard/DemoDataNotice";
 import ErrorState from "@/components/dashboard/ErrorState";
 import { TextAreaField, TextField } from "@/components/dashboard/FormField";
 import ImageUploadField from "@/components/dashboard/ImageUploadField";
@@ -32,15 +31,16 @@ import {
 } from "@/components/dashboard/styles";
 import { cn, formatDate } from "@/lib/format";
 import {
-  getMySellerApplication,
-  submitSellerApplication,
+  getMyApplication,
+  submitApplication,
 } from "@/lib/services/user";
 import type { SellerApplication } from "@/lib/types/user";
 
-const BUSINESS_NAME_MIN = 3;
+const BUSINESS_NAME_MIN = 2;
 const BUSINESS_NAME_MAX = 80;
 const DESCRIPTION_MIN = 20;
 const DESCRIPTION_MAX = 1000;
+const DOCUMENT_MAX_BYTES = 2 * 1024 * 1024;
 
 type SellerFormValues = {
   businessName: string;
@@ -185,7 +185,7 @@ function SellerApplicationForm({
 }: {
   initialValues: SellerFormValues;
   isReapplying: boolean;
-  onSubmitted: (application: SellerApplication, isMock: boolean) => void;
+  onSubmitted: (application: SellerApplication) => void;
 }) {
   const [businessName, setBusinessName] = useState(initialValues.businessName);
   const [businessDescription, setBusinessDescription] = useState(
@@ -231,18 +231,16 @@ function SellerApplicationForm({
     setSubmitting(true);
     setFormError(null);
     try {
-      const response = await submitSellerApplication({
+      const application = await submitApplication({
         businessName: businessName.trim(),
         businessDescription: businessDescription.trim(),
         nidOrDocument: documentUrl.trim(),
       });
-      onSubmitted(response.data, response.isMock);
+      onSubmitted(application);
       toast.success(
-        response.isMock
-          ? "Preview application submitted — it stays on this page for now."
-          : isReapplying
-            ? "Your updated application has been sent for review."
-            : "Application submitted! We'll review it within 1–2 business days.",
+        isReapplying
+          ? "Your updated application has been sent for review."
+          : "Application submitted! We'll review it within 1–2 business days.",
       );
     } catch (caught) {
       const message =
@@ -294,7 +292,7 @@ function SellerApplicationForm({
             autoComplete="organization"
             disabled={submitting}
             error={errors.businessName}
-            hint="The storefront name buyers will see — 3 to 80 characters."
+            hint="The storefront name buyers will see — 2 to 80 characters."
           />
 
           <div>
@@ -334,7 +332,8 @@ function SellerApplicationForm({
               clearError("nidOrDocument");
             }}
             error={errors.nidOrDocument}
-            hint="Upload a clear photo of your National ID, trade licence or business registration document (JPG, PNG or WebP up to 5 MB)."
+            hint="Upload a clear photo of your National ID, trade licence or business registration document (JPG, PNG or WebP up to 2 MB)."
+            maxBytes={DOCUMENT_MAX_BYTES}
             disabled={submitting}
             onUploadingChange={setUploading}
           />
@@ -487,12 +486,12 @@ function SellerApplicationStatusCard({
           }
         : {
             icon: "bg-amber-50 text-amber-600 ring-amber-100",
-            badgeLabel: "Application under review",
+            badgeLabel: "Under review",
             title: "We're reviewing your application",
             body: `Thanks for applying, ${firstName}. Our review team is checking your business details and document — most applications are reviewed within 1–2 business days, and you'll be notified as soon as there's an update.`,
           };
 
-  const submittedAt = application.updatedAt ?? application.createdAt ?? null;
+  const submittedAt = application.createdAt ?? null;
 
   return (
     <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)] xl:gap-6">
@@ -642,7 +641,7 @@ function SellerApplicationStatusCard({
             {submittedAt ? (
               <div>
                 <dt className="text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-400">
-                  {status === "pending" ? "Submitted" : "Last updated"}
+                  Submitted
                 </dt>
                 <dd className="mt-1 text-xs text-slate-600">
                   {formatDate(submittedAt)}
@@ -666,7 +665,6 @@ function SellerApplicationStatusCard({
 type ApplicationResult = {
   key: string;
   application: SellerApplication | null;
-  isMock: boolean;
 };
 
 export default function BecomeSellerView({
@@ -699,13 +697,12 @@ export default function BecomeSellerView({
   useEffect(() => {
     let cancelled = false;
 
-    getMySellerApplication()
-      .then((response) => {
+    getMyApplication()
+      .then((application) => {
         if (cancelled) return;
         setResult({
           key: requestKey,
-          application: response.data,
-          isMock: response.isMock,
+          application,
         });
         setError(null);
       })
@@ -726,7 +723,6 @@ export default function BecomeSellerView({
   }, [requestKey]);
 
   const application = current?.application ?? null;
-  const isMock = current?.isMock ?? false;
   const isReapplying = Boolean(
     application && application.status === "rejected" && reapplying,
   );
@@ -737,15 +733,11 @@ export default function BecomeSellerView({
     setReloadKey((value) => value + 1);
   }
 
-  function handleSubmitted(
-    nextApplication: SellerApplication,
-    submittedAsPreview: boolean,
-  ) {
+  function handleSubmitted(nextApplication: SellerApplication) {
     setReapplying(false);
     setResult({
       key: requestKey,
       application: nextApplication,
-      isMock: submittedAsPreview,
     });
     setError(null);
   }
@@ -802,16 +794,11 @@ export default function BecomeSellerView({
         <SellerApplicationSkeleton />
       ) : (
         <>
-          <DemoDataNotice
-            show={isMock}
-            message="Preview mode — the seller application API isn't connected yet, so submitting this form won't reach our review team. Your preview application is kept on this page only."
-          />
-
           {showForm ? (
             <SellerApplicationForm
               key={
                 isReapplying
-                  ? `reapply-${application?.id ?? "last-application"}`
+                  ? `reapply-${application?._id ?? "last-application"}`
                   : "new-application"
               }
               initialValues={{
