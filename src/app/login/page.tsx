@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import AuthGuestGuard from "@/components/auth/AuthGuestGuard";
 import LoginForm from "@/components/auth/LoginForm";
 import AuthShell from "@/components/auth/AuthShell";
 import Footer from "@/components/layout/Footer";
@@ -16,7 +17,9 @@ export default function LoginPage() {
       <Navbar />
       <main className="flex-1">
         <AuthShell variant="login">
-          <LoginForm />
+          <AuthGuestGuard>
+            <LoginForm />
+          </AuthGuestGuard>
         </AuthShell>
       </main>
       <Footer />

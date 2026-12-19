@@ -2,7 +2,6 @@
 
 import { ArrowUpRight, Check, LoaderCircle, Mail, ShieldCheck } from "lucide-react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
 import { AuthField, PasswordField } from "@/components/auth/AuthField";
 import { AuthErrorAlert } from "@/components/auth/AuthFeedback";
@@ -15,7 +14,6 @@ function focusField(id: string) {
 }
 
 export default function LoginForm() {
-  const router = useRouter();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [remember, setRemember] = useState(true);
@@ -55,8 +53,7 @@ export default function LoginForm() {
         password,
         rememberMe: remember,
       });
-      router.push(getDashboardPath(response.user));
-      router.refresh();
+      window.location.assign(getDashboardPath(response.user));
     } catch (error) {
       setFormError(
         error instanceof AuthApiError

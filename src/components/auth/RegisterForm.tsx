@@ -5,7 +5,6 @@ import {
   AlertCircle,
   ArrowUpRight,
   Check,
-  CheckCircle2,
   Clock,
   LoaderCircle,
   Mail,
@@ -26,11 +25,11 @@ import { AuthField, PasswordField } from "@/components/auth/AuthField";
 import { AuthErrorAlert } from "@/components/auth/AuthFeedback";
 import {
   primaryButtonClass,
-  secondaryButtonClass,
   textLinkClass,
 } from "@/components/auth/auth-styles";
 import {
   AuthApiError,
+  getDashboardPath,
   isEmailTakenError,
   signUp,
 } from "@/lib/auth-api";
@@ -49,12 +48,6 @@ type RegisterFormProps = {
 type PhotoState = {
   dataUrl: string;
   fileName: string;
-};
-
-type CreatedAccount = {
-  firstName: string;
-  email: string;
-  intent: AuthIntent;
 };
 
 const ROLE_OPTIONS = [
@@ -96,7 +89,6 @@ export default function RegisterForm({
   const [errors, setErrors] = useState<RegisterErrors>({});
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
-  const [created, setCreated] = useState<CreatedAccount | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const passwordChecks = getPasswordChecks(password);
@@ -172,15 +164,14 @@ export default function RegisterForm({
     setSubmitting(true);
 
     try {
-      await signUp({
+      const response = await signUp({
         name: name.trim(),
         email: email.trim(),
         password,
         image: photo.dataUrl,
         role: intent === "sell" ? "seller" : "user",
       });
-      const firstName = name.trim().split(/\s+/)[0] ?? "";
-      setCreated({ firstName, email: email.trim(), intent });
+      window.location.assign(getDashboardPath(response.user));
     } catch (error) {
       if (error instanceof AuthApiError) {
         if (isEmailTakenError(error) || error.code === "INVALID_EMAIL") {
@@ -197,102 +188,6 @@ export default function RegisterForm({
       setSubmitting(false);
     }
   };
-
-  if (created) {
-    const isSeller = created.intent === "sell";
-
-    return (
-      <motion.div
-        initial={{ opacity: 0, y: 14 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.4, ease: [0.22, 1, 0.36, 1] }}
-        role="status"
-        aria-live="polite"
-      >
-        <span className="grid size-16 place-items-center rounded-2xl bg-emerald-50 text-emerald-600 ring-1 ring-emerald-100">
-          <CheckCircle2 className="size-8" aria-hidden="true" />
-        </span>
-
-        <p className="mt-5 inline-flex items-center gap-2 rounded-full bg-brand-50 px-3 py-1 text-[10px] font-semibold uppercase tracking-[0.18em] text-brand-700 ring-1 ring-brand-100">
-          {isSeller ? "Seller account created" : "Buyer account created"}
-        </p>
-
-        <h1 className="mt-4 text-balance text-[2.1rem] font-semibold leading-[1.05] tracking-[-0.045em] text-ink sm:text-[2.5rem]">
-          Welcome{created.firstName ? `, ${created.firstName}` : ""}!
-        </h1>
-
-        <p className="mt-3 text-sm leading-relaxed text-slate-500 sm:text-[15px]">
-          {isSeller ? (
-            <>
-              Your seller account for{" "}
-              <span className="font-medium text-slate-700">
-                {created.email}
-              </span>{" "}
-              is ready to be reviewed by our team.
-            </>
-          ) : (
-            <>
-              Your buyer account for{" "}
-              <span className="font-medium text-slate-700">
-                {created.email}
-              </span>{" "}
-              is ready. Time to find something good.
-            </>
-          )}
-        </p>
-
-        <div
-          className={`mt-6 flex items-start gap-3 rounded-2xl border p-4 text-xs leading-relaxed ${
-            isSeller
-              ? "border-amber-200 bg-amber-50/80 text-amber-900"
-              : "border-brand-100 bg-brand-50/80 text-brand-900"
-          }`}
-        >
-          {isSeller ? (
-            <Clock
-              className="mt-0.5 size-4 shrink-0 text-amber-600"
-              aria-hidden="true"
-            />
-          ) : (
-            <ShoppingBag
-              className="mt-0.5 size-4 shrink-0 text-brand-600"
-              aria-hidden="true"
-            />
-          )}
-          <p>
-            {isSeller ? (
-              <>
-                <span className="font-semibold">Pending admin approval.</span>{" "}
-                You can log in right away, but listing tools unlock once an
-                admin approves your seller account.
-              </>
-            ) : (
-              <>
-                <span className="font-semibold">
-                  You&apos;re all set to shop.
-                </span>{" "}
-                Save favorites, place orders and leave reviews from your buyer
-                dashboard.
-              </>
-            )}
-          </p>
-        </div>
-
-        <div className="mt-7 space-y-3">
-          <Link href="/login" className={primaryButtonClass}>
-            Continue to log in
-            <ArrowUpRight
-              className="size-4 transition group-hover:-translate-y-0.5 group-hover:translate-x-0.5"
-              aria-hidden="true"
-            />
-          </Link>
-          <Link href="/" className={secondaryButtonClass}>
-            Back to home
-          </Link>
-        </div>
-      </motion.div>
-    );
-  }
 
   return (
     <div>

@@ -9,6 +9,7 @@
     "lint": "eslint"
   },
   "dependencies": {
+    "@radix-ui/react-dropdown-menu": "^2.3.1",
     "axios": "^1.22.0",
     "better-auth": "^1.7.30",
     "framer-motion": "^15.0.3",

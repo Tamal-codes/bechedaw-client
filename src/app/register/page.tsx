@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Suspense } from "react";
+import AuthGuestGuard from "@/components/auth/AuthGuestGuard";
 import RegisterForm from "@/components/auth/RegisterForm";
 import AuthShell, { AuthFormSkeleton } from "@/components/auth/AuthShell";
 import Footer from "@/components/layout/Footer";
@@ -33,9 +34,11 @@ export default function RegisterPage({ searchParams }: RegisterPageProps) {
       <Navbar />
       <main className="flex-1">
         <AuthShell variant="register">
-          <Suspense fallback={<AuthFormSkeleton />}>
-            <RegisterEntry searchParams={searchParams} />
-          </Suspense>
+          <AuthGuestGuard>
+            <Suspense fallback={<AuthFormSkeleton />}>
+              <RegisterEntry searchParams={searchParams} />
+            </Suspense>
+          </AuthGuestGuard>
         </AuthShell>
       </main>
       <Footer />

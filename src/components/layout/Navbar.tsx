@@ -21,9 +21,16 @@ import {
   X,
 } from "lucide-react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
-import { useEffect, useRef, useState, type ComponentType } from "react";
+import { usePathname, useRouter } from "next/navigation";
+import { useEffect, useState, type ComponentType } from "react";
 import { Logo } from "@/components/ui/Logo";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { signOut, useSession } from "@/lib/auth-client";
 
 type Role = "admin" | "user" | "seller";
 type SellerStatus = "pending" | "approved" | "rejected";
@@ -36,11 +43,19 @@ export type NavbarUser = {
   sellerStatus?: SellerStatus;
 };
 
-type NavbarProps = {
-  user?: NavbarUser | null;
-  /** Wire this to BetterAuth's signOut once auth is connected. */
-  onLogout?: () => void | Promise<void>;
-};
+function normalizeRole(role?: string | null): Role {
+  const value = role?.trim().toLowerCase();
+  return value === "admin" || value === "seller" ? value : "user";
+}
+
+function normalizeSellerStatus(
+  status?: string | null,
+): SellerStatus | undefined {
+  const value = status?.trim().toLowerCase();
+  return value === "pending" || value === "approved" || value === "rejected"
+    ? value
+    : undefined;
+}
 
 type CategoryLink = {
   label: string;
@@ -172,12 +187,32 @@ function NavSearch({ className = "" }: { className?: string }) {
   );
 }
 
-export default function Navbar({ user = null, onLogout }: NavbarProps) {
+export default function Navbar() {
   const pathname = usePathname();
+  const router = useRouter();
+  const { data: session, isPending } = useSession();
   const [scrolled, setScrolled] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
-  const [userMenuOpen, setUserMenuOpen] = useState(false);
-  const userMenuRef = useRef<HTMLDivElement>(null);
+
+  const sessionUser = session?.user as
+    | {
+        name?: string | null;
+        email?: string | null;
+        image?: string | null;
+        role?: string | null;
+        sellerStatus?: string | null;
+      }
+    | undefined;
+
+  const user: NavbarUser | null = sessionUser
+    ? {
+        name: sessionUser.name?.trim() || "Bechedaw member",
+        email: sessionUser.email ?? "",
+        image: sessionUser.image ?? null,
+        role: normalizeRole(sessionUser.role),
+        sellerStatus: normalizeSellerStatus(sessionUser.sellerStatus),
+      }
+    : null;
 
   const isActive = (href: string) =>
     href === "/" ? pathname === "/" : pathname.startsWith(href);
@@ -189,37 +224,42 @@ export default function Navbar({ user = null, onLogout }: NavbarProps) {
         ? "/dashboard/seller"
         : "/dashboard/user";
 
-  const menuItems =
-    user && user.role !== "admin"
-      ? [
-          { label: "Dashboard", href: dashboardHref, icon: LayoutDashboard },
-          ...(user.role === "seller"
-            ? [
-                {
-                  label: "My Listings",
-                  href: "/dashboard/seller/listings",
-                  icon: Tag,
-                },
-              ]
-            : []),
-          {
-            label: "My Orders",
-            href:
-              user.role === "seller"
-                ? "/dashboard/seller/purchases"
-                : "/dashboard/user/orders",
-            icon: ShoppingBag,
-          },
-          {
-            label: "Profile Settings",
-            href:
-              user.role === "seller"
+  const menuItems = user
+    ? [
+        { label: "Dashboard", href: dashboardHref, icon: LayoutDashboard },
+        ...(user.role === "seller" && user.sellerStatus === "approved"
+          ? [
+              {
+                label: "My Listings",
+                href: "/dashboard/seller/listings",
+                icon: Tag,
+              },
+            ]
+          : []),
+        ...(user.role !== "admin"
+          ? [
+              {
+                label: "My Orders",
+                href:
+                  user.role === "seller"
+                    ? "/dashboard/seller/purchases"
+                    : "/dashboard/user/orders",
+                icon: ShoppingBag,
+              },
+            ]
+          : []),
+        {
+          label: "Profile Settings",
+          href:
+            user.role === "admin"
+              ? "/dashboard/admin"
+              : user.role === "seller"
                 ? "/dashboard/seller/profile"
                 : "/dashboard/user/profile",
-            icon: Settings,
-          },
-        ]
-      : [{ label: "Dashboard", href: dashboardHref, icon: LayoutDashboard }];
+          icon: Settings,
+        },
+      ]
+    : [];
 
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 8);
@@ -237,23 +277,8 @@ export default function Navbar({ user = null, onLogout }: NavbarProps) {
   }, [mobileOpen]);
 
   useEffect(() => {
-    if (!userMenuOpen) return;
-    const onPointerDown = (event: PointerEvent) => {
-      if (
-        userMenuRef.current &&
-        !userMenuRef.current.contains(event.target as Node)
-      ) {
-        setUserMenuOpen(false);
-      }
-    };
-    document.addEventListener("pointerdown", onPointerDown);
-    return () => document.removeEventListener("pointerdown", onPointerDown);
-  }, [userMenuOpen]);
-
-  useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
-        setUserMenuOpen(false);
         setMobileOpen(false);
       }
     };
@@ -262,13 +287,17 @@ export default function Navbar({ user = null, onLogout }: NavbarProps) {
   }, []);
 
   const closeMenus = () => {
-    setUserMenuOpen(false);
     setMobileOpen(false);
   };
 
   const handleLogout = async () => {
-    await onLogout?.();
-    closeMenus();
+    try {
+      await signOut();
+    } finally {
+      setMobileOpen(false);
+      router.push("/");
+      router.refresh();
+    }
   };
 
   return (
@@ -426,7 +455,27 @@ export default function Navbar({ user = null, onLogout }: NavbarProps) {
               <Search className="size-[18px]" aria-hidden="true" />
             </Link>
 
-            {user ? (
+            {isPending ? (
+              <div
+                role="status"
+                aria-live="polite"
+                className="flex items-center gap-2"
+              >
+                <span className="sr-only">Loading your account…</span>
+                <span
+                  aria-hidden="true"
+                  className="hidden h-10 w-16 animate-pulse rounded-full bg-slate-100 md:inline-block"
+                />
+                <span
+                  aria-hidden="true"
+                  className="hidden h-10 w-24 animate-pulse rounded-full bg-slate-100 sm:inline-block"
+                />
+                <span
+                  aria-hidden="true"
+                  className="h-10 w-10 animate-pulse rounded-full bg-slate-100 sm:hidden"
+                />
+              </div>
+            ) : user ? (
               <>
                 <Link
                   href="/dashboard/notifications"
@@ -440,82 +489,73 @@ export default function Navbar({ user = null, onLogout }: NavbarProps) {
                   />
                 </Link>
 
-                <div className="relative" ref={userMenuRef}>
-                  <button
-                    type="button"
-                    onClick={() => setUserMenuOpen((open) => !open)}
-                    aria-expanded={userMenuOpen}
-                    aria-haspopup="menu"
-                    className="flex items-center gap-2 rounded-full border border-slate-200 bg-white p-1 pr-2.5 transition hover:border-brand-200 hover:shadow-sm"
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <button
+                      type="button"
+                      aria-label={`Open account menu for ${user.name}`}
+                      className="group flex items-center gap-2 rounded-full border border-slate-200 bg-white p-1 pr-2.5 transition hover:border-brand-200 hover:shadow-sm focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-brand-100 data-[state=open]:border-brand-200 data-[state=open]:shadow-sm"
+                    >
+                      <UserAvatar user={user} />
+                      <span className="hidden max-w-24 truncate text-sm font-semibold text-ink sm:block">
+                        {user.name.split(" ")[0]}
+                      </span>
+                      <ChevronDown
+                        aria-hidden="true"
+                        className="size-4 text-slate-400 transition group-data-[state=open]:rotate-180"
+                      />
+                    </button>
+                  </DropdownMenuTrigger>
+
+                  <DropdownMenuContent
+                    align="end"
+                    sideOffset={12}
+                    className="w-72 origin-top-right"
                   >
-                    <UserAvatar user={user} />
-                    <span className="hidden max-w-24 truncate text-sm font-semibold text-ink sm:block">
-                      {user.name.split(" ")[0]}
-                    </span>
-                    <ChevronDown
-                      aria-hidden="true"
-                      className={cx(
-                        "size-4 text-slate-400 transition",
-                        userMenuOpen && "rotate-180",
-                      )}
-                    />
-                  </button>
+                    <div className="flex items-center gap-3 border-b border-slate-100 bg-slate-50/70 px-4 py-3.5">
+                      <UserAvatar user={user} size={40} />
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-semibold text-ink">
+                          {user.name}
+                        </p>
+                        <p className="truncate text-xs text-slate-500">
+                          {user.email}
+                        </p>
+                      </div>
+                      <span className="ml-auto rounded-full bg-brand-50 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-brand-700 ring-1 ring-brand-100">
+                        {ROLE_LABEL[user.role]}
+                      </span>
+                    </div>
 
-                  <AnimatePresence>
-                    {userMenuOpen ? (
-                      <motion.div
-                        role="menu"
-                        initial={{ opacity: 0, y: 8, scale: 0.98 }}
-                        animate={{ opacity: 1, y: 0, scale: 1 }}
-                        exit={{ opacity: 0, y: 6, scale: 0.98 }}
-                        transition={{ duration: 0.16, ease: "easeOut" }}
-                        className="absolute right-0 top-full z-50 mt-3 w-72 origin-top-right overflow-hidden rounded-2xl border border-slate-100 bg-white shadow-2xl shadow-brand-950/15"
-                      >
-                        <div className="flex items-center gap-3 border-b border-slate-100 bg-slate-50/70 px-4 py-3.5">
-                          <UserAvatar user={user} size={40} />
-                          <div className="min-w-0">
-                            <p className="truncate text-sm font-semibold text-ink">
-                              {user.name}
-                            </p>
-                            <p className="truncate text-xs text-slate-500">
-                              {user.email}
-                            </p>
-                          </div>
-                          <span className="ml-auto rounded-full bg-brand-50 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-brand-700 ring-1 ring-brand-100">
-                            {ROLE_LABEL[user.role]}
-                          </span>
-                        </div>
-
-                        <div className="p-1.5">
-                          {menuItems.map((item) => (
-                            <Link
-                              key={item.label}
-                              href={item.href}
-                              role="menuitem"
-                              onClick={closeMenus}
-                              className="flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium text-slate-600 transition hover:bg-brand-50 hover:text-brand-800"
-                            >
-                              <item.icon className="size-4 text-slate-400" />
-                              {item.label}
-                            </Link>
-                          ))}
-                        </div>
-
-                        <div className="border-t border-slate-100 p-1.5">
-                          <button
-                            type="button"
-                            role="menuitem"
-                            onClick={handleLogout}
-                            className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium text-rose-600 transition hover:bg-rose-50"
+                    <div className="p-1.5">
+                      {menuItems.map((item) => (
+                        <DropdownMenuItem key={item.label} asChild>
+                          <Link
+                            href={item.href}
+                            onClick={closeMenus}
+                            className="flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium text-slate-600 transition hover:bg-brand-50 hover:text-brand-800 focus:bg-brand-50 focus:text-brand-800"
                           >
-                            <LogOut className="size-4" aria-hidden="true" />
-                            Log out
-                          </button>
-                        </div>
-                      </motion.div>
-                    ) : null}
-                  </AnimatePresence>
-                </div>
+                            <item.icon className="size-4 text-slate-400" />
+                            {item.label}
+                          </Link>
+                        </DropdownMenuItem>
+                      ))}
+                    </div>
+
+                    <div className="border-t border-slate-100 p-1.5">
+                      <DropdownMenuItem asChild>
+                        <button
+                          type="button"
+                          onClick={() => void handleLogout()}
+                          className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium text-rose-600 transition hover:bg-rose-50 focus:bg-rose-50 focus:text-rose-600"
+                        >
+                          <LogOut className="size-4" aria-hidden="true" />
+                          Log out
+                        </button>
+                      </DropdownMenuItem>
+                    </div>
+                  </DropdownMenuContent>
+                </DropdownMenu>
               </>
             ) : (
               <>
@@ -641,7 +681,23 @@ export default function Navbar({ user = null, onLogout }: NavbarProps) {
               </div>
 
               <div className="shrink-0 border-t border-slate-100 p-4">
-                {user ? (
+                {isPending ? (
+                  <div role="status" aria-live="polite">
+                    <span className="sr-only">Loading your account…</span>
+                    <div
+                      aria-hidden="true"
+                      className="h-[4.25rem] animate-pulse rounded-2xl bg-slate-100"
+                    />
+                    <div
+                      aria-hidden="true"
+                      className="mt-3 h-11 animate-pulse rounded-full bg-slate-100"
+                    />
+                    <div
+                      aria-hidden="true"
+                      className="mt-2 h-11 animate-pulse rounded-full bg-slate-100"
+                    />
+                  </div>
+                ) : user ? (
                   <>
                     <div className="flex items-center gap-3 rounded-2xl bg-brand-50/70 p-3 ring-1 ring-brand-100">
                       <UserAvatar user={user} size={40} />
@@ -657,17 +713,22 @@ export default function Navbar({ user = null, onLogout }: NavbarProps) {
                         </p>
                       </div>
                     </div>
-                    <Link
-                      href={dashboardHref}
-                      onClick={() => setMobileOpen(false)}
-                      className="mt-3 flex h-11 items-center justify-center gap-2 rounded-full bg-brand-600 text-sm font-semibold text-white transition hover:bg-brand-700"
-                    >
-                      Go to dashboard
-                      <ArrowUpRight className="size-4" aria-hidden="true" />
-                    </Link>
+                    <nav aria-label="Account navigation" className="mt-3 space-y-1">
+                      {menuItems.map((item) => (
+                        <Link
+                          key={item.label}
+                          href={item.href}
+                          onClick={() => setMobileOpen(false)}
+                          className="flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium text-slate-600 transition hover:bg-brand-50 hover:text-brand-800"
+                        >
+                          <item.icon className="size-4 text-slate-400" />
+                          {item.label}
+                        </Link>
+                      ))}
+                    </nav>
                     <button
                       type="button"
-                      onClick={handleLogout}
+                      onClick={() => void handleLogout()}
                       className="mt-2 flex h-11 w-full items-center justify-center gap-2 rounded-full border border-slate-200 text-sm font-semibold text-slate-600 transition hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600"
                     >
                       <LogOut className="size-4" aria-hidden="true" />
