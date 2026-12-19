@@ -2,29 +2,34 @@
 
 import {
   Check,
+  Eye,
+  ImageOff,
   Package,
   RefreshCw,
   Star,
   Trash2,
   X,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import ConfirmDialog from "@/components/dashboard/ConfirmDialog";
 import DataTable, {
   type DataTableColumn,
 } from "@/components/dashboard/DataTable";
-import DemoDataNotice from "@/components/dashboard/DemoDataNotice";
 import EmptyState from "@/components/dashboard/EmptyState";
 import ErrorState from "@/components/dashboard/ErrorState";
+import { TextAreaField } from "@/components/dashboard/FormField";
 import ListingThumb from "@/components/dashboard/ListingThumb";
+import Modal from "@/components/dashboard/Modal";
 import PageHeader from "@/components/dashboard/PageHeader";
 import Pagination from "@/components/dashboard/Pagination";
 import SearchFilterBar, {
   type SearchFilterSelect,
 } from "@/components/dashboard/SearchFilterBar";
+import SideDrawer from "@/components/dashboard/SideDrawer";
 import StatusBadge from "@/components/dashboard/StatusBadge";
 import {
+  dangerButtonClass,
   secondaryButtonClass,
   subtleButtonClass,
 } from "@/components/dashboard/styles";
@@ -33,19 +38,18 @@ import {
   approveAdminListing,
   deleteAdminListing,
   featureAdminListing,
-  getAdminCategories,
+  getAdminListingCategories,
   getAdminListings,
   rejectAdminListing,
   unfeatureAdminListing,
 } from "@/lib/services/admin";
 import { cn, formatBDT, formatDate } from "@/lib/format";
 import type {
-  AdminCategory,
-  AdminListing,
-  AdminListingSort,
-  PaginatedAdminListings,
+  AdminListingCategory,
+  AdminListingItem,
+  AdminListingSortOrder,
+  PaginatedAdminListingItems,
 } from "@/lib/types/admin";
-import type { ListingStatus } from "@/lib/types/user";
 
 const PAGE_SIZE = 8;
 const SEARCH_DEBOUNCE_MS = 350;
@@ -53,55 +57,191 @@ const SEARCH_DEBOUNCE_MS = 350;
 const DANGER_SUBTLE_BUTTON_CLASS =
   "inline-flex h-9 items-center justify-center gap-1.5 rounded-full border border-rose-200 bg-rose-50 px-3.5 text-xs font-semibold text-rose-600 transition hover:bg-rose-100 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-rose-100 disabled:pointer-events-none disabled:opacity-60";
 
-type StatusFilter = ListingStatus | "all";
+type ListingTab = "all" | "pending" | "approved" | "rejected";
 
-type ListingActionType = "approve" | "reject" | "delete";
+const TABS: Array<{ value: ListingTab; label: string }> = [
+  { value: "all", label: "All" },
+  { value: "pending", label: "Pending" },
+  { value: "approved", label: "Approved" },
+  { value: "rejected", label: "Rejected" },
+];
 
-type ListingAction = {
-  type: ListingActionType;
-  listing: AdminListing;
+const EMPTY_COPY: Record<ListingTab, { title: string; description: string }> = {
+  all: {
+    title: "No listings yet",
+    description:
+      "Listings created by sellers will appear here for review and moderation.",
+  },
+  pending: {
+    title: "No pending listings",
+    description:
+      "New submissions waiting for review will appear here as soon as they are created.",
+  },
+  approved: {
+    title: "No approved listings",
+    description:
+      "Listings that pass review will appear here once they are approved.",
+  },
+  rejected: {
+    title: "No rejected listings",
+    description:
+      "Listings rejected during review will be listed here for reference.",
+  },
 };
+
+const SORT_OPTIONS: Array<{ label: string; value: AdminListingSortOrder }> = [
+  { label: "Newest first", value: "newest" },
+  { label: "Oldest first", value: "oldest" },
+  { label: "Price: low to high", value: "price_asc" },
+  { label: "Price: high to low", value: "price_desc" },
+  { label: "Most viewed", value: "popular" },
+];
 
 type ListingsResult = {
   key: string;
-  data: PaginatedAdminListings;
-  isMock: boolean;
+  data: PaginatedAdminListingItems;
 };
 
-const STATUS_OPTIONS: Array<{ label: string; value: StatusFilter }> = [
-  { label: "All statuses", value: "all" },
-  { label: "Pending", value: "pending" },
-  { label: "Active", value: "active" },
-  { label: "Sold", value: "sold" },
-  { label: "Rejected", value: "rejected" },
-  { label: "Inactive", value: "inactive" },
-];
+function DetailRow({ label, value }: { label: string; value: ReactNode }) {
+  return (
+    <div className="min-w-0">
+      <dt className="text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-400">
+        {label}
+      </dt>
+      <dd className="mt-1 break-words text-sm text-slate-700">{value}</dd>
+    </div>
+  );
+}
 
-const SORT_OPTIONS: Array<{ label: string; value: AdminListingSort }> = [
-  { label: "Newest first", value: "newest" },
-  { label: "Oldest first", value: "oldest" },
-  { label: "Price: high to low", value: "price-high" },
-  { label: "Price: low to high", value: "price-low" },
-  { label: "Title A–Z", value: "title" },
-];
+function DrawerImage({ src, alt }: { src: string; alt: string }) {
+  const [failed, setFailed] = useState(false);
+
+  if (!src || failed) {
+    return (
+      <span className="grid aspect-square place-items-center rounded-2xl bg-slate-100 text-slate-400">
+        <ImageOff className="size-5" aria-hidden="true" />
+      </span>
+    );
+  }
+
+  return (
+    // eslint-disable-next-line @next/next/no-img-element
+    <img
+      src={src}
+      alt={alt}
+      loading="lazy"
+      referrerPolicy="no-referrer"
+      onError={() => setFailed(true)}
+      className="aspect-square w-full rounded-2xl object-cover ring-1 ring-slate-200/70"
+    />
+  );
+}
+
+function ListingDetails({ listing }: { listing: AdminListingItem }) {
+  return (
+    <div className="space-y-6">
+      <div>
+        <h3 className="text-sm font-semibold text-ink">Images</h3>
+        {listing.images.length > 0 ? (
+          <div className="mt-3 grid grid-cols-2 gap-3">
+            {listing.images.map((image, index) => (
+              <DrawerImage
+                key={`${image}-${index}`}
+                src={image}
+                alt={`${listing.title} image ${index + 1}`}
+              />
+            ))}
+          </div>
+        ) : (
+          <div className="mt-3 grid h-36 place-items-center rounded-2xl border border-dashed border-slate-200 bg-slate-50/60 text-slate-400">
+            <ImageOff className="size-5" aria-hidden="true" />
+          </div>
+        )}
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2">
+        <StatusBadge status={listing.status} kind="listing" />
+        <FeaturedBadge featured={listing.isFeatured} />
+        <span className="text-[11px] text-slate-400">
+          {listing.views} view{listing.views === 1 ? "" : "s"} · Listed{" "}
+          {formatDate(listing.createdAt)}
+        </span>
+      </div>
+
+      <div>
+        <h4 className="text-sm font-semibold text-ink">Description</h4>
+        <p className="mt-2 whitespace-pre-line rounded-2xl border border-slate-200/80 bg-slate-50/60 p-4 text-sm leading-relaxed text-slate-600">
+          {listing.description || "No description provided."}
+        </p>
+      </div>
+
+      {listing.status === "rejected" && listing.rejectionReason ? (
+        <div>
+          <h4 className="text-sm font-semibold text-ink">Rejection reason</h4>
+          <p className="mt-2 rounded-2xl border border-rose-200/80 bg-rose-50/60 p-4 text-sm leading-relaxed text-rose-700">
+            {listing.rejectionReason}
+          </p>
+        </div>
+      ) : null}
+
+      <div>
+        <h4 className="text-sm font-semibold text-ink">Seller information</h4>
+        <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-4 rounded-2xl border border-slate-200/80 bg-slate-50/60 p-4">
+          <DetailRow
+            label="Seller"
+            value={listing.sellerName || "Unknown seller"}
+          />
+          <DetailRow
+            label="Email"
+            value={listing.sellerEmail || "Not provided"}
+          />
+          <DetailRow
+            label="Category"
+            value={listing.categoryName || "Uncategorised"}
+          />
+          <DetailRow
+            label="Condition"
+            value={listing.condition || "Not specified"}
+          />
+          <DetailRow label="Price" value={formatBDT(listing.price)} />
+          <DetailRow
+            label="Location"
+            value={listing.location || "Not specified"}
+          />
+          <DetailRow label="Listed" value={formatDate(listing.createdAt)} />
+          <DetailRow label="Views" value={String(listing.views)} />
+        </dl>
+      </div>
+    </div>
+  );
+}
 
 export default function AdminListingsView() {
+  const [tab, setTab] = useState<ListingTab>("pending");
   const [searchInput, setSearchInput] = useState("");
   const [search, setSearch] = useState("");
-  const [status, setStatus] = useState<StatusFilter>("all");
   const [category, setCategory] = useState("all");
-  const [sort, setSort] = useState<AdminListingSort>("newest");
+  const [sort, setSort] = useState<AdminListingSortOrder>("newest");
   const [page, setPage] = useState(1);
   const [reloadKey, setReloadKey] = useState(0);
 
-  const [categories, setCategories] = useState<AdminCategory[]>([]);
-  const [pendingAction, setPendingAction] = useState<ListingAction | null>(null);
-  const [busyId, setBusyId] = useState<string | null>(null);
-
+  const [categories, setCategories] = useState<AdminListingCategory[]>([]);
   const [result, setResult] = useState<ListingsResult | null>(null);
   const [error, setError] = useState<{ key: string; message: string } | null>(
     null,
   );
+
+  const [selectedListing, setSelectedListing] =
+    useState<AdminListingItem | null>(null);
+  const [removeTarget, setRemoveTarget] = useState<AdminListingItem | null>(
+    null,
+  );
+  const [rejectTarget, setRejectTarget] = useState<AdminListingItem | null>(
+    null,
+  );
+  const [rejectReason, setRejectReason] = useState("");
+  const [rejecting, setRejecting] = useState(false);
+  const [busyId, setBusyId] = useState<string | null>(null);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -115,13 +255,13 @@ export default function AdminListingsView() {
   useEffect(() => {
     let cancelled = false;
 
-    getAdminCategories()
-      .then((response) => {
-        if (!cancelled) setCategories(response.data);
+    getAdminListingCategories()
+      .then((rows) => {
+        if (!cancelled) setCategories(rows);
       })
       .catch(() => {
-        // Category filters are optional; the listing table still works without
-        // them if the categories endpoint is temporarily unavailable.
+        // Category filters are optional; the listing table still works
+        // without them if the categories endpoint is unavailable.
       });
 
     return () => {
@@ -129,26 +269,25 @@ export default function AdminListingsView() {
     };
   }, [reloadKey]);
 
-  const requestKey = `${page}|${status}|${category}|${sort}|${search}|${reloadKey}`;
+  const requestKey = `${page}|${tab}|${category}|${sort}|${search}|${reloadKey}`;
+  const loading = result?.key !== requestKey && error?.key !== requestKey;
+  const current = result?.key === requestKey ? result : null;
+  const errorMessage = error?.key === requestKey ? error.message : null;
 
   useEffect(() => {
     let cancelled = false;
 
     getAdminListings({
       search,
-      status,
+      status: tab,
       category,
       sort,
       page,
       limit: PAGE_SIZE,
     })
-      .then((response) => {
+      .then((data) => {
         if (cancelled) return;
-        setResult({
-          key: requestKey,
-          data: response.data,
-          isMock: response.isMock,
-        });
+        setResult({ key: requestKey, data });
         setError(null);
       })
       .catch((caught: unknown) => {
@@ -165,36 +304,19 @@ export default function AdminListingsView() {
     return () => {
       cancelled = true;
     };
-  }, [requestKey, search, status, category, sort, page]);
-
-  const loading = result?.key !== requestKey && error?.key !== requestKey;
-  const current = result?.key === requestKey ? result : null;
-  const errorMessage = error?.key === requestKey ? error.message : null;
+  }, [requestKey, search, tab, category, sort, page]);
 
   const listings = current?.data.data ?? [];
   const pagination = current?.data.pagination ?? null;
   const totalPages =
     pagination?.totalPages ??
     Math.max(1, Math.ceil((pagination?.total ?? 0) / PAGE_SIZE));
-  const hasActiveFilters =
-    Boolean(search) || status !== "all" || category !== "all";
+  const hasActiveFilters = Boolean(search) || category !== "all";
 
   const categoryOptions = [
     { label: "All categories", value: "all" },
-    ...categories.map((entry) => ({ label: entry.name, value: entry.name })),
+    ...categories.map((entry) => ({ label: entry.name, value: entry._id })),
   ];
-
-  const statusFilter: SearchFilterSelect = {
-    id: "admin-listing-status",
-    label: "Filter listings by status",
-    value: status,
-    onChange: (value) => {
-      setStatus(value as StatusFilter);
-      setPage(1);
-    },
-    options: STATUS_OPTIONS,
-    className: "lg:w-40",
-  };
 
   const categoryFilter: SearchFilterSelect = {
     id: "admin-listing-category",
@@ -213,21 +335,12 @@ export default function AdminListingsView() {
     label: "Sort listings",
     value: sort,
     onChange: (value) => {
-      setSort(value as AdminListingSort);
+      setSort(value as AdminListingSortOrder);
       setPage(1);
     },
     options: SORT_OPTIONS,
     className: "lg:w-44",
   };
-
-  function clearFilters() {
-    setSearchInput("");
-    setSearch("");
-    setStatus("all");
-    setCategory("all");
-    setSort("newest");
-    setPage(1);
-  }
 
   function refresh() {
     setReloadKey((value) => value + 1);
@@ -238,18 +351,55 @@ export default function AdminListingsView() {
     refresh();
   }
 
-  async function toggleFeature(listing: AdminListing) {
-    setBusyId(listing.id);
+  function clearFilters() {
+    setSearchInput("");
+    setSearch("");
+    setCategory("all");
+    setSort("newest");
+    setPage(1);
+  }
+
+  function openReject(listing: AdminListingItem) {
+    setRejectTarget(listing);
+    setRejectReason("");
+  }
+
+  function closeReject() {
+    if (rejecting) return;
+    setRejectTarget(null);
+    setRejectReason("");
+  }
+
+  async function approveListing(listing: AdminListingItem) {
+    if (busyId) return;
+    setBusyId(listing._id);
     try {
-      if (listing.featured) {
-        await unfeatureAdminListing(listing.id);
-        toast.success("Listing removed from featured.");
-      } else {
-        await featureAdminListing(listing.id);
-        toast.success("Listing featured on the marketplace.");
-      }
+      const message = await approveAdminListing(listing._id);
+      toast.success(message);
+      if (selectedListing?._id === listing._id) setSelectedListing(null);
       refresh();
-    } catch (caught) {
+    } catch (caught: unknown) {
+      toast.error(
+        caught instanceof Error && caught.message
+          ? caught.message
+          : "We couldn't approve that listing. Please try again.",
+      );
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function toggleFeature(listing: AdminListingItem) {
+    if (busyId) return;
+    setBusyId(listing._id);
+    try {
+      const message = listing.isFeatured
+        ? await unfeatureAdminListing(listing._id)
+        : await featureAdminListing(listing._id);
+      toast.success(message);
+      if (selectedListing?._id === listing._id) setSelectedListing(null);
+      refresh();
+    } catch (caught: unknown) {
       toast.error(
         caught instanceof Error && caught.message
           ? caught.message
@@ -260,60 +410,50 @@ export default function AdminListingsView() {
     }
   }
 
-  async function runAction() {
-    if (!pendingAction) return;
-    const { type, listing } = pendingAction;
+  async function submitReject() {
+    if (!rejectTarget || rejecting) return;
 
-    if (type === "approve") {
-      await approveAdminListing(listing.id);
-      toast.success(`“${listing.title}” is now live.`);
-    } else if (type === "reject") {
-      await rejectAdminListing(listing.id);
-      toast.success(`“${listing.title}” was rejected.`);
-    } else {
-      await deleteAdminListing(listing.id);
-      toast.success(`“${listing.title}” was removed.`);
+    setRejecting(true);
+    try {
+      const message = await rejectAdminListing(
+        rejectTarget._id,
+        rejectReason.trim() || undefined,
+      );
+      toast.success(message);
+      if (selectedListing?._id === rejectTarget._id) setSelectedListing(null);
+      setRejectTarget(null);
+      setRejectReason("");
+      refresh();
+    } catch (caught: unknown) {
+      toast.error(
+        caught instanceof Error && caught.message
+          ? caught.message
+          : "We couldn't reject that listing. Please try again.",
+      );
+    } finally {
+      setRejecting(false);
     }
+  }
 
+  async function confirmRemove() {
+    if (!removeTarget) return;
+    const message = await deleteAdminListing(removeTarget._id);
+    toast.success(message);
+    if (selectedListing?._id === removeTarget._id) setSelectedListing(null);
+    setRemoveTarget(null);
     refresh();
   }
 
-  const actionCopy = pendingAction
-    ? pendingAction.type === "approve"
-      ? {
-          title: `Approve “${pendingAction.listing.title}”?`,
-          description:
-            "The listing will become visible on the marketplace and buyers can start ordering it.",
-          confirmLabel: "Approve listing",
-          variant: "default" as const,
-        }
-      : pendingAction.type === "reject"
-        ? {
-            title: `Reject “${pendingAction.listing.title}”?`,
-            description:
-              "The listing will stay hidden from buyers and the seller will be asked to review it before resubmitting.",
-            confirmLabel: "Reject listing",
-            variant: "danger" as const,
-          }
-        : {
-            title: `Remove “${pendingAction.listing.title}”?`,
-            description:
-              "This permanently removes the listing from the marketplace. Orders that already reference it keep their history.",
-            confirmLabel: "Remove listing",
-            variant: "danger" as const,
-          }
-    : null;
-
-  const columns: DataTableColumn<AdminListing>[] = [
+  const columns: DataTableColumn<AdminListingItem>[] = [
     {
       key: "listing",
       header: "Listing",
       mobile: "primary",
-      className: "min-w-[250px]",
+      className: "min-w-[240px]",
       cell: (listing) => (
         <div className="flex items-center gap-3">
           <ListingThumb
-            image={listing.image}
+            image={listing.images[0]}
             title={listing.title}
             className="size-12 rounded-xl"
           />
@@ -321,11 +461,11 @@ export default function AdminListingsView() {
             <p className="line-clamp-1 text-sm font-semibold text-ink">
               {listing.title}
             </p>
-            <p className="mt-0.5 line-clamp-1 text-xs text-slate-400">
-              {listing.seller.businessName ?? listing.seller.name}
+            <p className="mt-0.5 line-clamp-1 text-xs text-slate-500">
+              {listing.sellerName || "Unknown seller"}
             </p>
-            <p className="mt-1 text-[11px] text-slate-400 2xl:hidden">
-              {formatDate(listing.createdAt)}
+            <p className="line-clamp-1 text-[11px] text-slate-400">
+              {listing.sellerEmail || "No email"}
             </p>
           </div>
         </div>
@@ -337,7 +477,7 @@ export default function AdminListingsView() {
       mobileLabel: "Category",
       cell: (listing) => (
         <span className="text-xs font-medium text-slate-600">
-          {listing.category}
+          {listing.categoryName || "Uncategorised"}
         </span>
       ),
     },
@@ -352,6 +492,16 @@ export default function AdminListingsView() {
       ),
     },
     {
+      key: "condition",
+      header: "Condition",
+      mobileLabel: "Condition",
+      cell: (listing) => (
+        <span className="text-xs font-medium text-slate-600">
+          {listing.condition || "Not specified"}
+        </span>
+      ),
+    },
+    {
       key: "status",
       header: "Status",
       mobileLabel: "Status",
@@ -361,16 +511,24 @@ export default function AdminListingsView() {
     },
     {
       key: "featured",
-      header: "Feature",
-      mobileLabel: "Feature",
-      cell: (listing) => <FeaturedBadge featured={listing.featured} />,
+      header: "Featured",
+      mobileLabel: "Featured",
+      cell: (listing) => <FeaturedBadge featured={listing.isFeatured} />,
+    },
+    {
+      key: "views",
+      header: "Views",
+      mobileLabel: "Views",
+      cell: (listing) => (
+        <span className="whitespace-nowrap text-xs font-medium text-slate-600">
+          {listing.views}
+        </span>
+      ),
     },
     {
       key: "created",
       header: "Listed",
-      mobile: "hidden",
-      className: "hidden 2xl:table-cell",
-      headerClassName: "hidden 2xl:table-cell",
+      mobileLabel: "Listed",
       cell: (listing) => (
         <span className="whitespace-nowrap text-xs text-slate-500">
           {formatDate(listing.createdAt)}
@@ -381,57 +539,75 @@ export default function AdminListingsView() {
       key: "actions",
       header: <span className="sr-only">Actions</span>,
       mobile: "full",
-      className: "w-[260px] text-right",
+      className: "min-w-[260px] text-right",
       headerClassName: "w-[260px] text-right",
-      cell: (listing) => (
-        <div className="flex flex-wrap gap-2 lg:justify-end">
-          {listing.status === "pending" ? (
-            <>
+      cell: (listing) => {
+        const busy = busyId === listing._id;
+
+        return (
+          <div className="flex flex-wrap gap-2 lg:justify-end">
+            <button
+              type="button"
+              onClick={() => setSelectedListing(listing)}
+              className={cn(subtleButtonClass, "w-full lg:w-auto")}
+            >
+              <Eye className="size-3.5" aria-hidden="true" />
+              View
+            </button>
+
+            {listing.status === "pending" ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => approveListing(listing)}
+                  disabled={busy}
+                  className={cn(subtleButtonClass, "w-full lg:w-auto")}
+                >
+                  <Check className="size-3.5" aria-hidden="true" />
+                  Approve
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openReject(listing)}
+                  disabled={busy}
+                  className={cn(subtleButtonClass, "w-full lg:w-auto")}
+                >
+                  <X className="size-3.5" aria-hidden="true" />
+                  Reject
+                </button>
+              </>
+            ) : null}
+
+            {listing.status === "approved" ? (
               <button
                 type="button"
-                onClick={() => setPendingAction({ type: "approve", listing })}
+                onClick={() => toggleFeature(listing)}
+                disabled={busy}
                 className={cn(subtleButtonClass, "w-full lg:w-auto")}
               >
-                <Check className="size-3.5" aria-hidden="true" />
-                Approve
+                <Star
+                  className={cn(
+                    "size-3.5",
+                    listing.isFeatured && "fill-amber-400 text-amber-500",
+                  )}
+                  aria-hidden="true"
+                />
+                {listing.isFeatured ? "Unfeature" : "Feature"}
               </button>
-              <button
-                type="button"
-                onClick={() => setPendingAction({ type: "reject", listing })}
-                className={cn(subtleButtonClass, "w-full lg:w-auto")}
-              >
-                <X className="size-3.5" aria-hidden="true" />
-                Reject
-              </button>
-            </>
-          ) : null}
+            ) : null}
 
-          <button
-            type="button"
-            onClick={() => toggleFeature(listing)}
-            disabled={busyId === listing.id}
-            className={cn(subtleButtonClass, "w-full lg:w-auto")}
-          >
-            <Star
-              className={cn(
-                "size-3.5",
-                listing.featured && "fill-amber-400 text-amber-500",
-              )}
-              aria-hidden="true"
-            />
-            {listing.featured ? "Unfeature" : "Feature"}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setPendingAction({ type: "delete", listing })}
-            className={cn(DANGER_SUBTLE_BUTTON_CLASS, "w-full lg:w-auto")}
-          >
-            <Trash2 className="size-3.5" aria-hidden="true" />
-            Remove
-          </button>
-        </div>
-      ),
+            <button
+              type="button"
+              onClick={() => setRemoveTarget(listing)}
+              disabled={busy}
+              className={cn(DANGER_SUBTLE_BUTTON_CLASS, "w-full lg:w-auto")}
+            >
+              <Trash2 className="size-3.5" aria-hidden="true" />
+              Remove
+            </button>
+          </div>
+        );
+      },
     },
   ];
 
@@ -462,20 +638,43 @@ export default function AdminListingsView() {
           title="We couldn't load listings"
           message={errorMessage}
           onRetry={retry}
+          retryLabel="Retry"
         />
       ) : (
         <>
-          <DemoDataNotice
-            show={Boolean(current?.isMock)}
-            message="Preview data — the admin listings API isn't connected yet, so this moderation queue uses sample listings from src/lib/mock. Filters, sorting and moderation actions work on the sample set."
-          />
+          <div
+            role="tablist"
+            aria-label="Filter listings by status"
+            className="flex gap-1.5 overflow-x-auto rounded-2xl border border-slate-200/80 bg-white p-1.5 shadow-[0_14px_40px_-34px_rgba(11,23,69,0.4)]"
+          >
+            {TABS.map((entry) => (
+              <button
+                key={entry.value}
+                type="button"
+                role="tab"
+                aria-selected={tab === entry.value}
+                onClick={() => {
+                  setTab(entry.value);
+                  setPage(1);
+                }}
+                className={cn(
+                  "inline-flex shrink-0 items-center gap-2 rounded-xl px-3.5 py-2 text-sm font-semibold transition focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-brand-100",
+                  tab === entry.value
+                    ? "bg-brand-600 text-white shadow-md shadow-brand-600/20"
+                    : "text-slate-600 hover:bg-slate-100 hover:text-ink",
+                )}
+              >
+                {entry.label}
+              </button>
+            ))}
+          </div>
 
           <SearchFilterBar
             searchValue={searchInput}
             onSearchChange={setSearchInput}
             searchLabel="Search listings"
-            searchPlaceholder="Search by title, seller or category…"
-            filters={[statusFilter, categoryFilter, sortFilter]}
+            searchPlaceholder="Search by title or description…"
+            filters={[categoryFilter, sortFilter]}
             actions={
               hasActiveFilters ? (
                 <button
@@ -490,10 +689,10 @@ export default function AdminListingsView() {
             }
           />
 
-          <DataTable<AdminListing>
+          <DataTable<AdminListingItem>
             columns={columns}
             rows={listings}
-            getRowKey={(listing) => listing.id}
+            getRowKey={(listing) => listing._id}
             loading={loading}
             skeletonRows={PAGE_SIZE}
             emptyState={
@@ -504,7 +703,7 @@ export default function AdminListingsView() {
                   description={
                     search
                       ? `We couldn't find any listings matching “${search}”. Try a different search or reset the filters.`
-                      : "There are no listings in this status/category combination right now."
+                      : "There are no listings in this category right now."
                   }
                   action={
                     <button
@@ -520,8 +719,8 @@ export default function AdminListingsView() {
               ) : (
                 <EmptyState
                   icon={Package}
-                  title="No listings yet"
-                  description="New marketplace listings will appear here for review."
+                  title={EMPTY_COPY[tab].title}
+                  description={EMPTY_COPY[tab].description}
                 />
               )
             }
@@ -545,16 +744,110 @@ export default function AdminListingsView() {
         </>
       )}
 
+      <SideDrawer
+        open={Boolean(selectedListing)}
+        onClose={() => setSelectedListing(null)}
+        title={selectedListing?.title || "Listing details"}
+        description={
+          selectedListing
+            ? `${formatBDT(selectedListing.price)} · ${selectedListing.categoryName || "Uncategorised"}`
+            : undefined
+        }
+        footer={
+          <button
+            type="button"
+            onClick={() => setSelectedListing(null)}
+            className={cn(secondaryButtonClass, "w-full sm:w-auto")}
+          >
+            Close
+          </button>
+        }
+      >
+        {selectedListing ? (
+          <ListingDetails listing={selectedListing} />
+        ) : null}
+      </SideDrawer>
+
+      <Modal
+        open={Boolean(rejectTarget)}
+        onClose={closeReject}
+        title={
+          rejectTarget ? `Reject “${rejectTarget.title}”` : "Reject listing"
+        }
+        description="Optionally tell the seller why this listing was rejected."
+        closeOnBackdrop={!rejecting}
+        hideCloseButton={rejecting}
+        footer={
+          <>
+            <button
+              type="button"
+              onClick={closeReject}
+              disabled={rejecting}
+              className={cn(secondaryButtonClass, "w-full sm:w-auto")}
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={submitReject}
+              disabled={rejecting}
+              className={cn(dangerButtonClass, "w-full sm:w-auto")}
+            >
+              {rejecting ? "Rejecting…" : "Reject listing"}
+            </button>
+          </>
+        }
+      >
+        <div className="space-y-4">
+          <div className="rounded-2xl border border-slate-200/80 bg-slate-50/60 p-4">
+            <p className="text-xs font-semibold text-ink">
+              {rejectTarget?.title}
+            </p>
+            <p className="mt-0.5 break-all text-xs text-slate-500">
+              {rejectTarget?.sellerName}
+              {rejectTarget?.sellerEmail
+                ? ` · ${rejectTarget.sellerEmail}`
+                : ""}
+            </p>
+            <p className="mt-2 text-[11px] text-slate-400">
+              {rejectTarget ? formatBDT(rejectTarget.price) : ""}
+            </p>
+          </div>
+
+          <div>
+            <TextAreaField
+              id="listing-rejection-reason"
+              label="Reason for rejection"
+              rows={4}
+              maxLength={300}
+              value={rejectReason}
+              onChange={(event) =>
+                setRejectReason(event.target.value.slice(0, 300))
+              }
+              placeholder="For example: the photos don't match the item, or the description is incomplete."
+              hint="Optional. This reason is shared with the seller."
+            />
+            <p className="mt-1 text-right text-[11px] text-slate-400">
+              {rejectReason.length}/300
+            </p>
+          </div>
+        </div>
+      </Modal>
+
       <ConfirmDialog
-        open={Boolean(pendingAction)}
+        open={Boolean(removeTarget)}
         onOpenChange={(open) => {
-          if (!open) setPendingAction(null);
+          if (!open) setRemoveTarget(null);
         }}
-        title={actionCopy?.title ?? "Confirm action"}
-        description={actionCopy?.description ?? ""}
-        confirmLabel={actionCopy?.confirmLabel ?? "Confirm"}
-        variant={actionCopy?.variant ?? "default"}
-        onConfirm={runAction}
+        title={
+          removeTarget
+            ? `Remove “${removeTarget.title}”?`
+            : "Remove listing?"
+        }
+        description="This removes the listing from the marketplace. Orders that already reference it keep their history."
+        confirmLabel="Remove listing"
+        variant="danger"
+        onConfirm={confirmRemove}
       />
     </div>
   );

@@ -25,6 +25,8 @@ export class ApiError extends Error {
 
 export type ApiFetchOptions = Omit<RequestInit, "body"> & {
   body?: unknown;
+  /** Return the complete JSON envelope instead of only its `data` field. */
+  rawEnvelope?: boolean;
 };
 
 type TokenPayload = {
@@ -182,7 +184,8 @@ export async function apiFetch<T>(
   path: string,
   options: ApiFetchOptions = {},
 ): Promise<T> {
-  const { body, headers: optionHeaders, ...rest } = options;
+  const { body, headers: optionHeaders, rawEnvelope = false, ...rest } =
+    options;
   const headers = new Headers(optionHeaders);
 
   headers.set("Accept", "application/json");
@@ -271,6 +274,10 @@ export async function apiFetch<T>(
         response.status,
         { code: envelope.code, details: payload },
       );
+    }
+
+    if (rawEnvelope) {
+      return payload as T;
     }
 
     if (

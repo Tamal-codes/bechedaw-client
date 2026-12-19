@@ -23,6 +23,58 @@ export type AdminListingSort =
   | "price-low"
   | "title";
 
+export type AdminListingItemStatus =
+  | "pending"
+  | "approved"
+  | "rejected"
+  | "sold"
+  | "active";
+
+export type AdminListingSortOrder =
+  | "newest"
+  | "oldest"
+  | "price_asc"
+  | "price_desc"
+  | "popular";
+
+export type AdminListingItem = {
+  _id: string;
+  title: string;
+  description: string;
+  images: string[];
+  price: number;
+  condition: string;
+  location: string;
+  categoryName: string;
+  sellerName: string;
+  sellerEmail: string;
+  status: AdminListingItemStatus;
+  isFeatured: boolean;
+  views: number;
+  rejectionReason?: string;
+  createdAt: string;
+};
+
+export type AdminListingCategory = {
+  _id: string;
+  name: string;
+};
+
+export type AdminListingItemsQuery = {
+  search?: string;
+  status?: AdminListingItemStatus | "all";
+  category?: string;
+  featured?: boolean;
+  sort?: AdminListingSortOrder;
+  page?: number;
+  limit?: number;
+};
+
+export type PaginatedAdminListingItems = {
+  data: AdminListingItem[];
+  pagination: PaginationMeta;
+};
+
 export type AdminListing = {
   id: string;
   title: string;

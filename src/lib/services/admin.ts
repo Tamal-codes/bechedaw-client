@@ -18,9 +18,10 @@ import type {
   AdminApplicationTrend,
   AdminCategory,
   AdminCategoryInput,
-  AdminListing,
-  AdminListingSort,
-  AdminListingsQuery,
+  AdminListingCategory,
+  AdminListingItem,
+  AdminListingItemStatus,
+  AdminListingItemsQuery,
   AdminMonthlyCount,
   AdminMonthlyRevenue,
   AdminOrder,
@@ -33,7 +34,7 @@ import type {
   AdminTransactionStatus,
   AdminUser,
   AdminUsersQuery,
-  PaginatedAdminListings,
+  PaginatedAdminListingItems,
   PaginatedAdminOrders,
   PaginatedAdminUsers,
 } from "@/lib/types/admin";
@@ -345,23 +346,54 @@ function normalizeListingSummary(
   };
 }
 
-function normalizeAdminListing(raw: unknown, index: number): AdminListing {
+function normalizeAdminListingItemStatus(
+  value: unknown,
+): AdminListingItemStatus {
+  const status = toText(value).trim().toLowerCase();
+  if (
+    status === "pending" ||
+    status === "approved" ||
+    status === "rejected" ||
+    status === "sold" ||
+    status === "active"
+  ) {
+    return status;
+  }
+  return "pending";
+}
+
+function normalizeAdminListingItem(
+  raw: unknown,
+  index: number,
+): AdminListingItem {
   const value = asRecord(raw);
-  const seller = normalizeParty(value.seller, toText(value.sellerName, "Seller"));
+  const imagesRaw = Array.isArray(value.images) ? value.images : [];
+  const images = imagesRaw
+    .map((image) => {
+      if (typeof image === "string") return image.trim();
+      const record = asRecord(image);
+      return toText(record.url ?? record.secure_url ?? record.src);
+    })
+    .filter(Boolean);
 
   return {
-    id: toText(value.id, `listing_${index}`),
+    _id: toText(value._id ?? value.id, `listing_${index}`),
     title: toText(value.title ?? value.name, "Untitled listing"),
+    description: toText(value.description),
+    images,
     price: toNumber(value.price),
-    image: toText(value.image ?? value.thumbnail),
-    category: toText(value.category ?? value.categoryName, "Uncategorised"),
-    condition: value.condition ? toText(value.condition) : undefined,
-    location: value.location ? toText(value.location) : undefined,
-    status: normalizeListingStatus(value.status),
-    featured: toBoolean(value.featured ?? value.isFeatured),
-    seller,
+    condition: toText(value.condition, "Not specified"),
+    location: toText(value.location, "Not specified"),
+    categoryName: toText(value.categoryName ?? value.category, "Uncategorised"),
+    sellerName: toText(value.sellerName, "Unknown seller"),
+    sellerEmail: toText(value.sellerEmail ?? value.email),
+    status: normalizeAdminListingItemStatus(value.status),
+    isFeatured: toBoolean(value.isFeatured ?? value.featured),
+    views: toNumber(value.views),
+    rejectionReason: value.rejectionReason
+      ? toText(value.rejectionReason)
+      : undefined,
     createdAt: toText(value.createdAt, new Date(0).toISOString()),
-    views: value.views === undefined ? undefined : toNumber(value.views),
   };
 }
 
@@ -657,18 +689,6 @@ function findMockUser(id: string): AdminUser {
   return user;
 }
 
-function findMockListing(id: string): AdminListing {
-  const listing = MOCK_ADMIN_LISTINGS.find((item) => item.id === id);
-  if (!listing) {
-    throw new ApiError(
-      "We couldn't find that listing. It may have been removed.",
-      404,
-      { code: "LISTING_NOT_FOUND" },
-    );
-  }
-  return listing;
-}
-
 function findMockCategory(id: string): AdminCategory {
   const category = MOCK_ADMIN_CATEGORIES.find((item) => item.id === id);
   if (!category) {
@@ -906,185 +926,98 @@ export async function rejectSeller(
   );
 }
 
-function compareListings(
-  sort: AdminListingSort,
-): (a: AdminListing, b: AdminListing) => number {
-  switch (sort) {
-    case "oldest":
-      return (a, b) => a.createdAt.localeCompare(b.createdAt);
-    case "price-high":
-      return (a, b) => b.price - a.price;
-    case "price-low":
-      return (a, b) => a.price - b.price;
-    case "title":
-      return (a, b) => a.title.localeCompare(b.title);
-    case "newest":
-    default:
-      return (a, b) => b.createdAt.localeCompare(a.createdAt);
-  }
+function readEnvelopeMessage(raw: unknown, fallback: string): string {
+  const message = asRecord(raw).message;
+  return typeof message === "string" && message.trim()
+    ? message.trim()
+    : fallback;
+}
+
+async function adminListingAction(
+  id: string,
+  action: "approve" | "reject" | "feature" | "unfeature",
+  fallbackMessage: string,
+  body?: unknown,
+): Promise<string> {
+  const raw = await apiFetch<unknown>(
+    `/admin/listings/${encodeURIComponent(id)}/${action}`,
+    { method: "PATCH", body, rawEnvelope: true },
+  );
+  return readEnvelopeMessage(raw, fallbackMessage);
 }
 
 export async function getAdminListings({
   search = "",
   status = "all",
-  category = "all",
+  category = "",
+  featured,
   sort = "newest",
   page = 1,
-  limit = 8,
-}: AdminListingsQuery = {}): Promise<ServiceResult<PaginatedAdminListings>> {
+  limit = 10,
+}: AdminListingItemsQuery = {}): Promise<PaginatedAdminListingItems> {
   const query = new URLSearchParams();
   query.set("page", String(page));
   query.set("limit", String(limit));
   query.set("sort", sort);
   if (search.trim()) query.set("search", search.trim());
   if (status !== "all") query.set("status", status);
-  if (category !== "all") query.set("category", category);
+  if (category && category !== "all") query.set("category", category);
+  if (typeof featured === "boolean") query.set("featured", String(featured));
 
-  return withMock(
-    async () => {
-      const raw = await apiFetch<unknown>(
-        `/admin/listings?${query.toString()}`,
-      );
-      const { items, pagination } = extractPaginated(
-        raw,
-        ["listings"],
-        page,
-        limit,
-      );
-      return {
-        data: items.map(normalizeAdminListing),
-        pagination,
-      };
-    },
-    () => {
-      const needle = search.trim().toLowerCase();
-      const filtered = MOCK_ADMIN_LISTINGS.filter((listing) => {
-        if (status !== "all" && listing.status !== status) return false;
-        if (category !== "all" && listing.category !== category) return false;
-        if (!needle) return true;
-
-        const haystack = [
-          listing.id,
-          listing.title,
-          listing.category,
-          listing.condition ?? "",
-          listing.seller.name,
-          listing.seller.businessName ?? "",
-        ]
-          .join(" ")
-          .toLowerCase();
-        return haystack.includes(needle);
-      })
-        .slice()
-        .sort(compareListings(sort));
-
-      return clone(paginateMock(filtered, page, limit));
-    },
+  const raw = await apiFetch<unknown>(`/admin/listings?${query.toString()}`, {
+    rawEnvelope: true,
+  });
+  const { items, pagination } = extractPaginated(
+    raw,
+    ["listings"],
+    page,
+    limit,
   );
+
+  return { data: items.map(normalizeAdminListingItem), pagination };
 }
 
-export async function approveAdminListing(
-  id: string,
-): Promise<ServiceResult<AdminListing | null>> {
-  return withMock(
-    async () => {
-      const raw = await apiFetch<unknown>(
-        `/admin/listings/${encodeURIComponent(id)}/approve`,
-        { method: "PATCH" },
-      );
-      return raw ? normalizeAdminListing(raw, 0) : null;
-    },
-    () => {
-      const listing = findMockListing(id);
-      listing.status = "active";
-      return clone(listing);
-    },
-  );
+export async function approveAdminListing(id: string): Promise<string> {
+  return adminListingAction(id, "approve", "Listing approved");
 }
 
 export async function rejectAdminListing(
   id: string,
-): Promise<ServiceResult<AdminListing | null>> {
-  return withMock(
-    async () => {
-      const raw = await apiFetch<unknown>(
-        `/admin/listings/${encodeURIComponent(id)}/reject`,
-        { method: "PATCH" },
-      );
-      return raw ? normalizeAdminListing(raw, 0) : null;
-    },
-    () => {
-      const listing = findMockListing(id);
-      listing.status = "rejected";
-      listing.featured = false;
-      return clone(listing);
-    },
-  );
+  reason?: string,
+): Promise<string> {
+  const trimmed = reason?.trim();
+  return adminListingAction(id, "reject", "Listing rejected", {
+    reason: trimmed ? trimmed.slice(0, 300) : "",
+  });
 }
 
-export async function featureAdminListing(
-  id: string,
-): Promise<ServiceResult<AdminListing | null>> {
-  return withMock(
-    async () => {
-      const raw = await apiFetch<unknown>(
-        `/admin/listings/${encodeURIComponent(id)}/feature`,
-        { method: "PATCH" },
-      );
-      return raw ? normalizeAdminListing(raw, 0) : null;
-    },
-    () => {
-      const listing = findMockListing(id);
-      listing.featured = true;
-      return clone(listing);
-    },
-  );
+export async function featureAdminListing(id: string): Promise<string> {
+  return adminListingAction(id, "feature", "Listing featured");
 }
 
-export async function unfeatureAdminListing(
-  id: string,
-): Promise<ServiceResult<AdminListing | null>> {
-  return withMock(
-    async () => {
-      const raw = await apiFetch<unknown>(
-        `/admin/listings/${encodeURIComponent(id)}/unfeature`,
-        { method: "PATCH" },
-      );
-      return raw ? normalizeAdminListing(raw, 0) : null;
-    },
-    () => {
-      const listing = findMockListing(id);
-      listing.featured = false;
-      return clone(listing);
-    },
-  );
+export async function unfeatureAdminListing(id: string): Promise<string> {
+  return adminListingAction(id, "unfeature", "Listing unfeatured");
 }
 
-export async function deleteAdminListing(
-  id: string,
-): Promise<ServiceResult<null>> {
-  return withMock(
-    async () => {
-      await apiFetch<unknown>(
-        `/admin/listings/${encodeURIComponent(id)}`,
-        { method: "DELETE" },
-      );
-      return null;
-    },
-    () => {
-      const index = MOCK_ADMIN_LISTINGS.findIndex((item) => item.id === id);
-      if (index === -1) {
-        throw new ApiError(
-          "We couldn't find that listing. It may have already been removed.",
-          404,
-          { code: "LISTING_NOT_FOUND" },
-        );
-      }
-      MOCK_ADMIN_LISTINGS.splice(index, 1);
-      refreshMockAdminDerived();
-      return null;
-    },
+export async function deleteAdminListing(id: string): Promise<string> {
+  const raw = await apiFetch<unknown>(
+    `/admin/listings/${encodeURIComponent(id)}`,
+    { method: "DELETE", rawEnvelope: true },
   );
+  return readEnvelopeMessage(raw, "Listing removed");
+}
+
+export async function getAdminListingCategories(): Promise<
+  AdminListingCategory[]
+> {
+  const raw = await apiFetch<unknown>("/categories");
+  return extractList(raw, ["categories"]).map((entry, index) => {
+    const value = asRecord(entry);
+    return {
+      _id: toText(value._id ?? value.id, `category_${index}`),
+      name: toText(value.name, "Uncategorised"),
+    };
+  });
 }
 
 export async function getAdminCategories(): Promise<
