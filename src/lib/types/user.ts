@@ -69,6 +69,7 @@ export type UserReview = {
   id: string;
   orderId?: string;
   listing: ListingSummary;
+  sellerName?: string;
   rating: number;
   comment: string;
   createdAt: string;
@@ -111,7 +112,6 @@ export type UserDashboardStats = {
   totalSpent: number;
   wishlistCount: number;
   recentOrders: Order[];
-  recentReviews: UserReview[];
   monthlySpending: MonthlySpending[];
 };
 

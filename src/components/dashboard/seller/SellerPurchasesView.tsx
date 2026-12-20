@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  ArrowRight,
   Package,
   PackageSearch,
   RefreshCw,
@@ -138,6 +139,22 @@ const PURCHASE_COLUMNS: DataTableColumn<Order>[] = [
       <span className="whitespace-nowrap text-xs text-slate-500">
         {formatDate(order.createdAt)}
       </span>
+    ),
+  },
+  {
+    key: "action",
+    header: <span className="sr-only">Action</span>,
+    mobile: "full",
+    className: "text-right",
+    headerClassName: "text-right",
+    cell: (order) => (
+      <Link
+        href={`/dashboard/seller/purchases/${order.id}`}
+        className={cn(subtleButtonClass, "w-full lg:w-auto")}
+      >
+        View
+        <ArrowRight className="size-3.5" aria-hidden="true" />
+      </Link>
     ),
   },
 ];

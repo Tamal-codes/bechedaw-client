@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  AlertTriangle,
   ArrowRight,
   Heart,
   MessageSquareText,
@@ -46,7 +47,7 @@ import {
   formatDate,
   shortOrderId,
 } from "@/lib/format";
-import { getUserStats } from "@/lib/services/user";
+import { getMyReviews, getUserStats } from "@/lib/services/user";
 import type {
   Order,
   UserDashboardStats,
@@ -81,9 +82,13 @@ function ReviewsListSkeleton() {
 function RecentReviewsCard({
   reviews,
   loading,
+  error,
+  onRetry,
 }: {
   reviews: UserReview[];
   loading: boolean;
+  error: string | null;
+  onRetry: () => void;
 }) {
   return (
     <section className={cn(panelClass, "flex h-full flex-col p-5 sm:p-6")}>
@@ -107,6 +112,28 @@ function RecentReviewsCard({
 
       {loading ? (
         <ReviewsListSkeleton />
+      ) : error ? (
+        <div
+          role="alert"
+          className="mt-4 flex flex-1 flex-col items-center justify-center rounded-2xl border border-dashed border-rose-200 bg-rose-50/50 px-5 py-8 text-center"
+        >
+          <span className="grid size-12 place-items-center rounded-2xl bg-white text-rose-600 ring-1 ring-rose-100">
+            <AlertTriangle className="size-5" aria-hidden="true" />
+          </span>
+          <p className="mt-3 text-sm font-semibold text-ink">
+            We couldn&apos;t load your recent reviews
+          </p>
+          <p className="mt-1 max-w-sm text-xs leading-relaxed text-slate-500">
+            {error}
+          </p>
+          <button
+            type="button"
+            onClick={onRetry}
+            className={cn(secondaryButtonClass, "mt-4 h-9 px-4 text-xs")}
+          >
+            Try again
+          </button>
+        </div>
       ) : reviews.length === 0 ? (
         <EmptyState
           compact
@@ -252,16 +279,31 @@ type OverviewResult = {
 
 export default function UserOverviewView({ firstName }: { firstName: string }) {
   const [reloadKey, setReloadKey] = useState(0);
+  const [reviewsReloadKey, setReviewsReloadKey] = useState(0);
   const requestKey = `overview-${reloadKey}`;
+  const reviewsRequestKey = `overview-reviews-${reviewsReloadKey}`;
   const [result, setResult] = useState<OverviewResult | null>(null);
   const [error, setError] = useState<{ key: string; message: string } | null>(
     null,
   );
+  const [reviewsResult, setReviewsResult] = useState<{
+    key: string;
+    reviews: UserReview[];
+  } | null>(null);
+  const [reviewsError, setReviewsError] = useState<{
+    key: string;
+    message: string;
+  } | null>(null);
 
   const loading =
     result?.key !== requestKey && error?.key !== requestKey;
   const current = result?.key === requestKey ? result : null;
   const errorMessage = error?.key === requestKey ? error.message : null;
+  const reviewsLoading =
+    reviewsResult?.key !== reviewsRequestKey &&
+    reviewsError?.key !== reviewsRequestKey;
+  const reviewsErrorMessage =
+    reviewsError?.key === reviewsRequestKey ? reviewsError.message : null;
 
   useEffect(() => {
     let cancelled = false;
@@ -292,19 +334,54 @@ export default function UserOverviewView({ firstName }: { firstName: string }) {
     };
   }, [requestKey]);
 
+  useEffect(() => {
+    let cancelled = false;
+
+    getMyReviews()
+      .then((response) => {
+        if (cancelled) return;
+        setReviewsResult({
+          key: reviewsRequestKey,
+          reviews: response.data,
+        });
+        setReviewsError(null);
+      })
+      .catch((caught: unknown) => {
+        if (cancelled) return;
+        setReviewsError({
+          key: reviewsRequestKey,
+          message:
+            caught instanceof Error && caught.message
+              ? caught.message
+              : "We couldn't load your reviews right now. Please try again.",
+        });
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [reviewsRequestKey]);
+
   const stats = current?.stats ?? null;
   const isMock = current?.isMock ?? false;
+  const currentReviews =
+    reviewsResult?.key === reviewsRequestKey ? reviewsResult.reviews : [];
 
   const chartData = (stats?.monthlySpending ?? []).map((entry) => ({
     month: entry.month,
     amount: Number(entry.amount) || 0,
   }));
   const recentOrders = stats?.recentOrders ?? [];
-  const recentReviews = stats?.recentReviews ?? [];
+  const recentReviews = currentReviews.slice(0, 3);
 
   function retry() {
     setError(null);
     setReloadKey((value) => value + 1);
+  }
+
+  function retryReviews() {
+    setReviewsError(null);
+    setReviewsReloadKey((value) => value + 1);
   }
 
   return (
@@ -471,7 +548,12 @@ export default function UserOverviewView({ firstName }: { firstName: string }) {
               </div>
             </ChartCard>
 
-            <RecentReviewsCard reviews={recentReviews} loading={loading} />
+            <RecentReviewsCard
+              reviews={recentReviews}
+              loading={reviewsLoading}
+              error={reviewsErrorMessage}
+              onRetry={retryReviews}
+            />
           </div>
 
           <DataTable<Order>

@@ -297,6 +297,53 @@ export async function getPublicListings(
   };
 }
 
+export type PublicTestimonial = {
+  _id: string;
+  rating: number;
+  comment: string;
+  createdAt: string;
+  reviewerName: string;
+  reviewerImage: string | null;
+  listingTitle: string | null;
+};
+
+export async function getPublicTestimonials(
+  limit = 6,
+): Promise<PublicTestimonial[]> {
+  const safeLimit = Math.max(1, Math.min(24, Math.round(limit) || 6));
+  const raw = await apiGet<unknown>(
+    `/reviews/testimonials?limit=${encodeURIComponent(safeLimit)}`,
+  );
+  const record = asRecord(raw);
+  const items = Array.isArray(raw)
+    ? raw
+    : Array.isArray(record.data)
+      ? record.data
+      : Array.isArray(record.testimonials)
+        ? record.testimonials
+        : [];
+  const testimonials: PublicTestimonial[] = [];
+
+  items.forEach((item, index) => {
+    const entry = asRecord(item);
+    const reviewerName = text(entry.reviewerName);
+    const comment = text(entry.comment);
+    if (!reviewerName || !comment) return;
+
+    testimonials.push({
+      _id: normalizeId(entry._id ?? entry.id) || `testimonial-${index}`,
+      rating: Math.max(0, Math.min(5, numberValue(entry.rating))),
+      comment,
+      createdAt: text(entry.createdAt),
+      reviewerName,
+      reviewerImage: nullableText(entry.reviewerImage),
+      listingTitle: nullableText(entry.listingTitle),
+    });
+  });
+
+  return testimonials;
+}
+
 export async function getFeaturedListings(limit = 8): Promise<Listing[]> {
   const listings = await apiGet<Listing[]>(
     `/listings/featured?limit=${encodeURIComponent(limit)}`,

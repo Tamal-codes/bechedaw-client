@@ -14,7 +14,6 @@ import type {
   OrderTimelineEvent,
   UserDashboardStats,
   UserProfile,
-  UserReview,
   WishlistItem,
 } from "@/lib/types/user";
 
@@ -250,7 +249,6 @@ export const MOCK_ORDERS: Order[] = [
       confirmed: "2026-12-14T15:05:00.000Z",
       shipped: "2026-12-15T09:30:00.000Z",
     }),
-    isReviewed: false,
   },
   {
     id: "ord_1041",
@@ -279,7 +277,6 @@ export const MOCK_ORDERS: Order[] = [
       shipped: "2026-12-12T18:10:00.000Z",
       delivered: "2026-12-13T16:40:00.000Z",
     }),
-    isReviewed: false,
   },
   {
     id: "ord_1035",
@@ -308,7 +305,6 @@ export const MOCK_ORDERS: Order[] = [
       shipped: "2026-12-10T10:15:00.000Z",
       delivered: "2026-12-11T13:05:00.000Z",
     }),
-    isReviewed: false,
   },
   {
     id: "ord_1029",
@@ -337,7 +333,6 @@ export const MOCK_ORDERS: Order[] = [
       shipped: "2026-12-09T08:55:00.000Z",
       delivered: "2026-12-10T17:20:00.000Z",
     }),
-    isReviewed: true,
   },
   {
     id: "ord_1018",
@@ -391,7 +386,6 @@ export const MOCK_ORDERS: Order[] = [
       shipped: "2026-11-28T10:40:00.000Z",
       delivered: "2026-11-29T12:15:00.000Z",
     }),
-    isReviewed: true,
   },
   {
     id: "ord_1004",
@@ -420,48 +414,8 @@ export const MOCK_ORDERS: Order[] = [
       shipped: "2026-11-20T09:10:00.000Z",
       delivered: "2026-11-21T14:50:00.000Z",
     }),
-    isReviewed: true,
   },
 ];
-
-export const MOCK_REVIEWS: UserReview[] = [
-  {
-    id: "rev_301",
-    orderId: "ord_1029",
-    listing: LISTINGS.desk,
-    rating: 5,
-    comment:
-      "The desk arrived exactly as described and the seller packed it really carefully. It fits my study corner perfectly.",
-    createdAt: "2026-12-11T09:15:00.000Z",
-  },
-  {
-    id: "rev_302",
-    orderId: "ord_1012",
-    listing: LISTINGS.kindle,
-    rating: 4,
-    comment:
-      "Battery health was great and the screen is flawless. Delivery took a day longer than expected, but worth it.",
-    createdAt: "2026-11-30T18:20:00.000Z",
-  },
-  {
-    id: "rev_303",
-    orderId: "ord_1004",
-    listing: LISTINGS.chair,
-    rating: 5,
-    comment:
-      "Very comfortable for long work days and the seller answered all my questions before I ordered.",
-    createdAt: "2026-11-23T11:45:00.000Z",
-  },
-];
-
-const REVIEW_BY_ORDER = new Map(
-  MOCK_REVIEWS.map((review) => [review.orderId, review]),
-);
-
-MOCK_ORDERS.forEach((order) => {
-  const review = REVIEW_BY_ORDER.get(order.id);
-  if (review) order.review = review;
-});
 
 export const MOCK_MONTHLY_SPENDING: MonthlySpending[] = [
   { month: "Jul", amount: 8200 },
@@ -477,7 +431,6 @@ export const MOCK_USER_STATS: UserDashboardStats = {
   totalSpent: 163400,
   wishlistCount: 6,
   recentOrders: MOCK_ORDERS.slice(0, 4),
-  recentReviews: MOCK_REVIEWS.slice(0, 3),
   monthlySpending: MOCK_MONTHLY_SPENDING,
 };
 

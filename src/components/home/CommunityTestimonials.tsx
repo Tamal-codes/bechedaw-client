@@ -2,68 +2,15 @@
 
 import { Heart, Quote, Star } from "lucide-react";
 import { useEffect, useState } from "react";
-import { apiFetch } from "@/lib/api";
-
-type Testimonial = {
-  reviewerName: string;
-  reviewerImage: string | null;
-  rating: number;
-  comment: string;
-  listingTitle: string | null;
-};
+import {
+  getPublicTestimonials,
+  type PublicTestimonial,
+} from "@/lib/services/public";
 
 type TestimonialsState =
   | { status: "loading" }
   | { status: "hidden" }
-  | { status: "ready"; testimonials: Testimonial[] };
-
-function extractTestimonials(payload: unknown): unknown[] {
-  if (Array.isArray(payload)) return payload;
-  if (payload && typeof payload === "object" && "data" in payload) {
-    const nested = (payload as { data?: unknown }).data;
-    if (Array.isArray(nested)) return nested;
-  }
-  return [];
-}
-
-function normalizeTestimonial(item: unknown): Testimonial | null {
-  if (!item || typeof item !== "object") return null;
-
-  const record = item as Record<string, unknown>;
-  const reviewerName =
-    typeof record.reviewerName === "string" ? record.reviewerName.trim() : "";
-  const comment =
-    typeof record.comment === "string" ? record.comment.trim() : "";
-
-  if (!reviewerName || !comment) return null;
-
-  const numericRating = Number(record.rating);
-  const rating = Number.isFinite(numericRating)
-    ? Math.max(0, Math.min(5, numericRating))
-    : 0;
-  const reviewerImage =
-    typeof record.reviewerImage === "string" && record.reviewerImage.trim()
-      ? record.reviewerImage.trim()
-      : null;
-  const listingTitle =
-    typeof record.listingTitle === "string" && record.listingTitle.trim()
-      ? record.listingTitle.trim()
-      : null;
-
-  return {
-    reviewerName,
-    reviewerImage,
-    rating,
-    comment,
-    listingTitle,
-  };
-}
-
-function normalizeTestimonials(payload: unknown): Testimonial[] {
-  return extractTestimonials(payload)
-    .map(normalizeTestimonial)
-    .filter((item): item is Testimonial => item !== null);
-}
+  | { status: "ready"; testimonials: PublicTestimonial[] };
 
 function initialsFor(name: string): string {
   const parts = name.trim().split(/\s+/).filter(Boolean);
@@ -194,8 +141,7 @@ export default function CommunityTestimonials() {
 
     async function loadTestimonials() {
       try {
-        const payload = await apiFetch<unknown>("/reviews/testimonials");
-        const testimonials = normalizeTestimonials(payload);
+        const testimonials = await getPublicTestimonials(6);
 
         if (cancelled) return;
         setState(
@@ -256,9 +202,9 @@ export default function CommunityTestimonials() {
           <TestimonialsSkeleton />
         ) : (
           <ul className="mt-12 flex flex-wrap justify-center gap-5 lg:mt-14">
-            {state.testimonials.map((testimonial, index) => (
+            {state.testimonials.map((testimonial) => (
               <li
-                key={`${testimonial.reviewerName}-${index}`}
+                key={testimonial._id}
                 className="w-full sm:w-[calc(50%-0.625rem)] lg:w-[calc(33.333%-0.834rem)]"
               >
                 <figure className="group relative flex h-full flex-col overflow-hidden rounded-[1.75rem] border border-slate-200/80 bg-white p-6 shadow-[0_20px_50px_-36px_rgba(11,23,69,0.3)] transition duration-300 hover:-translate-y-1.5 hover:border-brand-200 hover:shadow-[0_30px_60px_-34px_rgba(29,78,245,0.32)] sm:p-7">

@@ -21,8 +21,8 @@ import ConfirmDialog from "@/components/dashboard/ConfirmDialog";
 import EmptyState from "@/components/dashboard/EmptyState";
 import ErrorState from "@/components/dashboard/ErrorState";
 import ListingThumb from "@/components/dashboard/ListingThumb";
-import Modal from "@/components/dashboard/Modal";
 import PageHeader from "@/components/dashboard/PageHeader";
+import ReviewDialog from "@/components/dashboard/user/ReviewDialog";
 import StatusBadge from "@/components/dashboard/StatusBadge";
 import { Skeleton } from "@/components/dashboard/TableSkeleton";
 import UserAvatar from "@/components/dashboard/UserAvatar";
@@ -43,6 +43,7 @@ import {
 import { printOrderReceipt } from "@/lib/receipt";
 import {
   cancelOrder,
+  getMyReviews,
   getOrderById,
   markOrderDelivered,
 } from "@/lib/services/user";
@@ -50,6 +51,7 @@ import type {
   Order,
   OrderStatus,
   OrderTimelineEvent,
+  UserReview,
 } from "@/lib/types/user";
 
 type TimelineStepDefinition = {
@@ -295,21 +297,44 @@ type DetailError = {
   status: number;
 };
 
+type ReviewsResult = {
+  key: string;
+  reviews: UserReview[];
+};
+
+type ReviewsError = {
+  key: string;
+  message: string;
+};
+
+type OrderDetailViewProps = {
+  orderId: string;
+  buyer: { name: string; email: string };
+  backHref?: string;
+  backLabel?: string;
+};
+
 export default function OrderDetailView({
   orderId,
   buyer,
-}: {
-  orderId: string;
-  buyer: { name: string; email: string };
-}) {
+  backHref = "/dashboard/user/orders",
+  backLabel = "Back to my orders",
+}: OrderDetailViewProps) {
   const [reloadKey, setReloadKey] = useState(0);
   const [result, setResult] = useState<DetailResult | null>(null);
   const [error, setError] = useState<DetailError | null>(null);
+  const [reviewsReloadKey, setReviewsReloadKey] = useState(0);
+  const [reviewsResult, setReviewsResult] = useState<ReviewsResult | null>(
+    null,
+  );
+  const [reviewsError, setReviewsError] = useState<ReviewsError | null>(null);
+  const [reviewedOrderId, setReviewedOrderId] = useState<string | null>(null);
   const [deliverOpen, setDeliverOpen] = useState(false);
   const [cancelOpen, setCancelOpen] = useState(false);
   const [reviewOpen, setReviewOpen] = useState(false);
 
   const requestKey = `${orderId}|${reloadKey}`;
+  const reviewsRequestKey = `${orderId}|reviews|${reviewsReloadKey}`;
 
   useEffect(() => {
     let cancelled = false;
@@ -340,16 +365,62 @@ export default function OrderDetailView({
     };
   }, [requestKey, orderId]);
 
+  useEffect(() => {
+    let cancelled = false;
+
+    getMyReviews()
+      .then((response) => {
+        if (cancelled) return;
+        setReviewsResult({
+          key: reviewsRequestKey,
+          reviews: response.data,
+        });
+        setReviewsError(null);
+      })
+      .catch((caught: unknown) => {
+        if (cancelled) return;
+        setReviewsError({
+          key: reviewsRequestKey,
+          message:
+            caught instanceof Error && caught.message
+              ? caught.message
+              : "We couldn't check your review status for this order.",
+        });
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [reviewsRequestKey]);
+
   const loading = result?.key !== requestKey && error?.key !== requestKey;
   const current = result?.key === requestKey ? result : null;
   const currentError = error?.key === requestKey ? error : null;
   const order = current?.order ?? null;
 
+  const reviewsLoading =
+    reviewsResult?.key !== reviewsRequestKey &&
+    reviewsError?.key !== reviewsRequestKey;
+  const reviewsCheckFailed = reviewsError?.key === reviewsRequestKey;
+  const reviewsForOrder =
+    reviewsResult?.key === reviewsRequestKey ? reviewsResult.reviews : [];
+  const reviewedFromList = order
+    ? reviewsForOrder.some(
+        (review) => review.orderId === order.id || review.orderId === orderId,
+      )
+    : false;
+  const reviewedLocally = reviewedOrderId === orderId;
+  const isReviewed = reviewedLocally || reviewedFromList;
+
   const orderCode = order ? shortOrderId(order.id, order.orderNumber) : null;
   const canMarkDelivered = order?.orderStatus === "shipped";
   const canCancel =
     order?.orderStatus === "pending" && order?.paymentStatus !== "paid";
-  const canReview = order?.orderStatus === "delivered";
+  const canReview =
+    order?.orderStatus === "delivered" &&
+    !isReviewed &&
+    !reviewsLoading &&
+    !reviewsCheckFailed;
   const isPaid = order?.paymentStatus === "paid";
   const firstPayment = order?.payments?.[0] ?? null;
 
@@ -392,6 +463,17 @@ export default function OrderDetailView({
     refreshOrder();
   }
 
+  function handleReviewSubmitted() {
+    setReviewedOrderId(orderId);
+    setReviewOpen(false);
+    setReviewsReloadKey((value) => value + 1);
+  }
+
+  function handleReviewConflict() {
+    setReviewedOrderId(orderId);
+    setReviewsReloadKey((value) => value + 1);
+  }
+
   const events: OrderTimelineEvent[] = order
     ? order.timeline && order.timeline.length > 0
       ? order.timeline
@@ -424,11 +506,11 @@ export default function OrderDetailView({
   return (
     <div className="space-y-5 sm:space-y-6">
       <Link
-        href="/dashboard/user/orders"
+        href={backHref}
         className="inline-flex items-center gap-1.5 rounded-full text-xs font-semibold text-slate-500 transition hover:text-brand-700 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-brand-100"
       >
         <ArrowLeft className="size-3.5" aria-hidden="true" />
-        Back to my orders
+        {backLabel}
       </Link>
 
       <PageHeader
@@ -486,10 +568,10 @@ export default function OrderDetailView({
                   Leave a Review
                 </button>
               ) : null}
-              {order.orderStatus === "delivered" && order.isReviewed ? (
+              {order.orderStatus === "delivered" && isReviewed ? (
                 <span className="inline-flex h-11 items-center justify-center gap-2 rounded-full border border-emerald-200 bg-emerald-50 px-4 text-xs font-semibold text-emerald-700">
                   <CheckCircle2 className="size-4" aria-hidden="true" />
-                  Review submitted
+                  Reviewed
                 </span>
               ) : null}
             </>
@@ -508,11 +590,11 @@ export default function OrderDetailView({
               description="We couldn't find that order in your account. It may have been removed, or the link might be incorrect."
               action={
                 <Link
-                  href="/dashboard/user/orders"
+                  href={backHref}
                   className={primaryButtonClass}
                 >
                   <ArrowLeft className="size-4" aria-hidden="true" />
-                  Back to my orders
+                  {backLabel}
                 </Link>
               }
             />
@@ -687,7 +769,7 @@ export default function OrderDetailView({
                           .{" "}
                         </>
                       ) : null}
-                      {order.isReviewed
+                      {isReviewed
                         ? "You've already shared a review for this order — thank you!"
                         : "Enjoying it? Leave a review to help other buyers shop with confidence."}
                     </p>
@@ -947,32 +1029,13 @@ export default function OrderDetailView({
             onConfirm={handleCancelOrder}
           />
 
-          {/* TODO: Replace this placeholder dialog with the real review submission flow once the reviews backend is available. */}
           {reviewOpen ? (
-            <Modal
-              open
+            <ReviewDialog
+              order={order}
               onClose={() => setReviewOpen(false)}
-              title="Leave a review"
-              description={`Share how your experience was with “${order.listing.title}”.`}
-              footer={
-                <button
-                  type="button"
-                  data-autofocus
-                  onClick={() => setReviewOpen(false)}
-                  className={cn(secondaryButtonClass, "w-full sm:w-auto")}
-                >
-                  Close
-                </button>
-              }
-            >
-              <div className="space-y-2 text-sm leading-relaxed text-slate-600">
-                <p>
-                  Reviews aren&apos;t connected to the backend yet. Your
-                  delivered order is ready, and this dialog will be wired to the
-                  reviews API once it becomes available.
-                </p>
-              </div>
-            </Modal>
+              onSubmitted={handleReviewSubmitted}
+              onConflict={handleReviewConflict}
+            />
           ) : null}
         </>
       ) : null}

@@ -2,7 +2,6 @@
 
 import { apiFetch, ApiError, isMockableApiError } from "@/lib/api";
 import {
-  MOCK_REVIEWS,
   MOCK_USER_PROFILE,
   MOCK_USER_STATS,
   MOCK_WISHLIST,
@@ -54,32 +53,65 @@ function clone<T>(value: T): T {
 }
 
 function normalizeReview(
-  review: UserReview,
+  raw: unknown,
   index: number,
+  fallback?: { orderId?: string; rating?: number; comment?: string },
 ): UserReview {
+  const record = asRecord(raw);
+  const nestedListing = asRecord(record.listing);
+  const sellerRecord = asRecord(record.seller);
+  const rawRating = Number(record.rating ?? fallback?.rating);
+  const rating = Number.isFinite(rawRating)
+    ? Math.max(1, Math.min(5, Math.round(rawRating) || 1))
+    : 1;
+  const images = normalizeImages(
+    nestedListing.images,
+    record.listingImage ?? nestedListing.image ?? nestedListing.thumbnail,
+  );
+  const sellerName =
+    toText(
+      record.sellerName ??
+        sellerRecord.businessName ??
+        sellerRecord.name ??
+        nestedListing.sellerName,
+    ).trim() || undefined;
+  const orderId =
+    normalizeId(record.orderId ?? record.order) || fallback?.orderId;
+
   return {
-    ...review,
-    id: review.id ?? `review_${index}`,
-    rating: Math.max(1, Math.min(5, Number(review.rating) || 1)),
-    comment: review.comment ?? "",
-    createdAt: review.createdAt ?? new Date(0).toISOString(),
+    id: normalizeId(record._id ?? record.id) || `review_${index}`,
+    orderId: orderId || undefined,
     listing: {
-      id: review.listing?.id ?? `listing_${index}`,
-      title: review.listing?.title ?? "Listing",
-      price: Number(review.listing?.price) || 0,
-      image: review.listing?.image ?? "",
-      category: review.listing?.category,
-      condition: review.listing?.condition,
+      id:
+        normalizeId(nestedListing._id ?? nestedListing.id ?? record.listingId) ||
+        `listing_${index}`,
+      title:
+        toText(
+          nestedListing.title ?? record.listingTitle ?? record.title,
+          "Listing",
+        ).trim() || "Listing",
+      price: toNumber(nestedListing.price ?? record.price),
+      image: images[0] ?? "",
+      category:
+        toText(nestedListing.category ?? record.listingCategory).trim() ||
+        undefined,
+      condition: toText(nestedListing.condition).trim() || undefined,
+      location: toText(nestedListing.location).trim() || undefined,
+      sellerName,
     },
+    sellerName,
+    rating,
+    comment: toText(record.comment ?? fallback?.comment),
+    createdAt: toText(record.createdAt) || new Date(0).toISOString(),
   };
 }
 
-function normalizeReviewsPayload(
-  payload: UserReview[] | { data?: UserReview[]; reviews?: UserReview[] } | null,
-): UserReview[] {
-  if (Array.isArray(payload)) return payload.map(normalizeReview);
-  const list = payload?.data ?? payload?.reviews ?? [];
-  return Array.isArray(list) ? list.map(normalizeReview) : [];
+function parseReviewsPayload(payload: unknown): unknown[] {
+  if (Array.isArray(payload)) return payload;
+  const record = asRecord(payload);
+  if (Array.isArray(record.data)) return record.data;
+  if (Array.isArray(record.reviews)) return record.reviews;
+  return [];
 }
 
 function buildPagination(
@@ -488,7 +520,6 @@ export async function getUserStats(): Promise<
         totalSpent: Number(raw?.totalSpent) || 0,
         wishlistCount: Number(raw?.wishlistCount) || 0,
         recentOrders: Array.isArray(raw?.recentOrders) ? raw.recentOrders : [],
-        recentReviews: normalizeReviewsPayload(raw?.recentReviews ?? []),
         monthlySpending: Array.isArray(raw?.monthlySpending)
           ? raw.monthlySpending
           : [],
@@ -594,37 +625,32 @@ export async function markOrderShipped(
 export async function getMyReviews(): Promise<
   ServiceResult<UserReview[]>
 > {
-  return withMock(
-    async () => {
-      const raw = await apiFetch<
-        UserReview[] | { data?: UserReview[]; reviews?: UserReview[] }
-      >("/reviews/my");
-      return normalizeReviewsPayload(raw);
-    },
-    () => clone(MOCK_REVIEWS),
+  const payload = await apiFetch<unknown>("/reviews/my");
+  const reviews = parseReviewsPayload(payload).map((item, index) =>
+    normalizeReview(item, index),
   );
+
+  return { data: reviews, isMock: false };
 }
 
 export async function submitReview(
   input: SubmitReviewInput,
 ): Promise<ServiceResult<UserReview>> {
-  const raw = normalizeReview(
-    await apiFetch<UserReview>("/reviews", {
-      method: "POST",
-      body: input,
-    }),
-    0,
-  );
-
-  return {
-    data: {
-      ...raw,
-      orderId: raw.orderId ?? input.orderId,
-      rating: raw.rating || input.rating,
-      comment: raw.comment || input.comment,
+  const payload = await apiFetch<unknown>("/reviews", {
+    method: "POST",
+    body: {
+      orderId: input.orderId,
+      rating: input.rating,
+      comment: input.comment,
     },
-    isMock: false,
-  };
+  });
+  const review = normalizeReview(payload, 0, {
+    orderId: input.orderId,
+    rating: input.rating,
+    comment: input.comment,
+  });
+
+  return { data: review, isMock: false };
 }
 
 export async function getMyProfile(

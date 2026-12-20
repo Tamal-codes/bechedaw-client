@@ -4,10 +4,10 @@ import {
   ArrowRight,
   MessageSquareText,
   Star,
+  Store,
 } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import DemoDataNotice from "@/components/dashboard/DemoDataNotice";
 import EmptyState from "@/components/dashboard/EmptyState";
 import ErrorState from "@/components/dashboard/ErrorState";
 import ListingThumb from "@/components/dashboard/ListingThumb";
@@ -72,7 +72,6 @@ function ReviewsSkeleton() {
 type ReviewsResult = {
   key: string;
   reviews: UserReview[];
-  isMock: boolean;
 };
 
 export default function UserReviewsView() {
@@ -96,7 +95,6 @@ export default function UserReviewsView() {
         setResult({
           key: requestKey,
           reviews: response.data,
-          isMock: response.isMock,
         });
         setError(null);
       })
@@ -117,7 +115,6 @@ export default function UserReviewsView() {
   }, [requestKey]);
 
   const reviews = current?.reviews ?? [];
-  const isMock = current?.isMock ?? false;
   const averageRating =
     reviews.length > 0
       ? reviews.reduce((sum, review) => sum + review.rating, 0) / reviews.length
@@ -150,11 +147,6 @@ export default function UserReviewsView() {
         />
       ) : (
         <>
-          <DemoDataNotice
-            show={isMock}
-            message="Preview data — the reviews API isn't connected yet, so this list uses sample reviews from src/lib/mock."
-          />
-
           {loading ? (
             <ReviewsSkeleton />
           ) : reviews.length === 0 ? (
@@ -162,7 +154,7 @@ export default function UserReviewsView() {
               <EmptyState
                 icon={Star}
                 title="No reviews yet"
-                description="You can only leave a review for an order that has been delivered. Once your item arrives, open the order and share how it went — it takes less than a minute and helps other buyers shop safely."
+                description="Reviews can only be left for delivered orders. Once your order arrives, open it from My Orders and share how it went — it takes less than a minute and helps other buyers shop safely."
                 action={
                   <Link
                     href="/dashboard/user/orders"
@@ -214,9 +206,23 @@ export default function UserReviewsView() {
                         <p className="line-clamp-2 text-sm font-semibold leading-snug tracking-[-0.01em] text-ink">
                           {review.listing.title}
                         </p>
-                        <p className="mt-1 text-xs text-slate-400">
-                          {review.listing.category ?? "Marketplace find"}
+                        <p className="mt-1 flex items-center gap-1.5 text-xs text-slate-500">
+                          <Store
+                            className="size-3.5 shrink-0 text-slate-400"
+                            aria-hidden="true"
+                          />
+                          <span className="truncate">
+                            Sold by{" "}
+                            {review.sellerName ||
+                              review.listing.sellerName ||
+                              "Bechedaw seller"}
+                          </span>
                         </p>
+                        {review.listing.category ? (
+                          <p className="mt-0.5 text-xs text-slate-400">
+                            {review.listing.category}
+                          </p>
+                        ) : null}
                         {review.orderId ? (
                           <Link
                             href={`/dashboard/user/orders/${review.orderId}`}
