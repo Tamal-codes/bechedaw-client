@@ -18,20 +18,20 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import ConfirmDialog from "@/components/dashboard/ConfirmDialog";
-import DemoDataNotice from "@/components/dashboard/DemoDataNotice";
 import EmptyState from "@/components/dashboard/EmptyState";
 import ErrorState from "@/components/dashboard/ErrorState";
 import ListingThumb from "@/components/dashboard/ListingThumb";
+import Modal from "@/components/dashboard/Modal";
 import PageHeader from "@/components/dashboard/PageHeader";
 import StatusBadge from "@/components/dashboard/StatusBadge";
 import { Skeleton } from "@/components/dashboard/TableSkeleton";
 import UserAvatar from "@/components/dashboard/UserAvatar";
 import {
+  dangerButtonClass,
   panelClass,
   primaryButtonClass,
   secondaryButtonClass,
 } from "@/components/dashboard/styles";
-import ReviewDialog from "@/components/dashboard/user/ReviewDialog";
 import { ApiError } from "@/lib/api";
 import {
   cn,
@@ -41,12 +41,15 @@ import {
   shortOrderId,
 } from "@/lib/format";
 import { printOrderReceipt } from "@/lib/receipt";
-import { getOrderById, markOrderDelivered } from "@/lib/services/user";
+import {
+  cancelOrder,
+  getOrderById,
+  markOrderDelivered,
+} from "@/lib/services/user";
 import type {
   Order,
   OrderStatus,
   OrderTimelineEvent,
-  UserReview,
 } from "@/lib/types/user";
 
 type TimelineStepDefinition = {
@@ -284,7 +287,6 @@ function OrderDetailSkeleton() {
 type DetailResult = {
   key: string;
   order: Order;
-  isMock: boolean;
 };
 
 type DetailError = {
@@ -304,6 +306,7 @@ export default function OrderDetailView({
   const [result, setResult] = useState<DetailResult | null>(null);
   const [error, setError] = useState<DetailError | null>(null);
   const [deliverOpen, setDeliverOpen] = useState(false);
+  const [cancelOpen, setCancelOpen] = useState(false);
   const [reviewOpen, setReviewOpen] = useState(false);
 
   const requestKey = `${orderId}|${reloadKey}`;
@@ -317,7 +320,6 @@ export default function OrderDetailView({
         setResult({
           key: requestKey,
           order: response.data,
-          isMock: response.isMock,
         });
         setError(null);
       })
@@ -342,22 +344,21 @@ export default function OrderDetailView({
   const current = result?.key === requestKey ? result : null;
   const currentError = error?.key === requestKey ? error : null;
   const order = current?.order ?? null;
-  const isMock = current?.isMock ?? false;
 
   const orderCode = order ? shortOrderId(order.id, order.orderNumber) : null;
   const canMarkDelivered = order?.orderStatus === "shipped";
-  const canReview = order?.orderStatus === "delivered" && !order.isReviewed;
+  const canCancel =
+    order?.orderStatus === "pending" && order?.paymentStatus !== "paid";
+  const canReview = order?.orderStatus === "delivered";
   const isPaid = order?.paymentStatus === "paid";
-
-  function updateOrder(updater: (previousOrder: Order) => Order) {
-    setResult((previous) => {
-      if (!previous || previous.key !== requestKey) return previous;
-      return { ...previous, order: updater(previous.order) };
-    });
-  }
+  const firstPayment = order?.payments?.[0] ?? null;
 
   function retry() {
     setError(null);
+    setReloadKey((value) => value + 1);
+  }
+
+  function refreshOrder() {
     setReloadKey((value) => value + 1);
   }
 
@@ -377,54 +378,18 @@ export default function OrderDetailView({
 
   async function handleMarkDelivered() {
     if (!order) return;
-    const response = await markOrderDelivered(order.id);
-    const now = new Date().toISOString();
-
-    updateOrder((previousOrder) => {
-      const base: Order = response.data ?? {
-        ...previousOrder,
-        orderStatus: "delivered",
-        deliveredAt: now,
-      };
-      const baseTimeline =
-        base.timeline && base.timeline.length > 0
-          ? base.timeline
-          : buildFallbackTimeline(base);
-      const timeline = baseTimeline.some(
-        (event) => event.status === "delivered",
-      )
-        ? baseTimeline
-        : [
-            ...baseTimeline,
-            {
-              status: "delivered" as const,
-              timestamp: base.deliveredAt ?? now,
-            },
-          ];
-
-      return {
-        ...previousOrder,
-        ...base,
-        orderStatus: "delivered",
-        deliveredAt: base.deliveredAt ?? now,
-        timeline,
-        isReviewed: base.isReviewed ?? previousOrder.isReviewed ?? false,
-      };
-    });
-
+    await markOrderDelivered(order.id);
     toast.success(
       "Order marked as delivered. You can now leave a review for the seller.",
     );
+    refreshOrder();
   }
 
-  function handleReviewSubmitted(review: UserReview) {
-    setReviewOpen(false);
-    updateOrder((previousOrder) => ({
-      ...previousOrder,
-      isReviewed: true,
-      review: { ...review, orderId: previousOrder.id },
-    }));
-    toast.success("Thanks for sharing your review!");
+  async function handleCancelOrder() {
+    if (!order) return;
+    await cancelOrder(order.id);
+    toast.success("Order cancelled.");
+    refreshOrder();
   }
 
   const events: OrderTimelineEvent[] = order
@@ -491,6 +456,16 @@ export default function OrderDetailView({
                   Download receipt
                 </button>
               ) : null}
+              {canCancel ? (
+                <button
+                  type="button"
+                  onClick={() => setCancelOpen(true)}
+                  className={dangerButtonClass}
+                >
+                  <X className="size-4" aria-hidden="true" />
+                  Cancel order
+                </button>
+              ) : null}
               {canMarkDelivered ? (
                 <button
                   type="button"
@@ -553,11 +528,6 @@ export default function OrderDetailView({
 
       {order ? (
         <>
-          <DemoDataNotice
-            show={isMock}
-            message="Preview order — the live orders API isn't connected yet, so this order and its timeline use sample data from src/lib/mock. Actions like Mark as Delivered update this preview only."
-          />
-
           <div className="grid gap-5 xl:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)] xl:gap-6">
             <div className="space-y-5 xl:space-y-6">
               {/* Listing details */}
@@ -684,7 +654,9 @@ export default function OrderDetailView({
                             isLast={index === BASE_STEPS.length - 1}
                             title={step.label}
                             description={
-                              reached ? step.description : step.waiting
+                              reached
+                                ? (event?.description ?? step.description)
+                                : step.waiting
                             }
                             timestamp={
                               reached ? (event?.timestamp ?? null) : null
@@ -771,15 +743,23 @@ export default function OrderDetailView({
                     <dt className="text-slate-500">Payment status</dt>
                     <dd>
                       <StatusBadge
-                        status={order.paymentStatus}
+                        status={firstPayment?.status || order.paymentStatus}
                         kind="payment"
                       />
                     </dd>
                   </div>
                   <div className="flex items-center justify-between gap-3">
+                    <dt className="text-slate-500">Transaction ID</dt>
+                    <dd className="min-w-0 break-all rounded-lg bg-white px-2.5 py-1 text-right font-mono text-[11px] font-semibold text-ink ring-1 ring-slate-200/80">
+                      {firstPayment?.transactionId || "—"}
+                    </dd>
+                  </div>
+                  <div className="flex items-center justify-between gap-3">
                     <dt className="text-slate-500">Payment method</dt>
                     <dd className="font-semibold text-ink">
-                      {order.paymentMethod ?? "Not specified"}
+                      {firstPayment?.method ||
+                        order.paymentMethod ||
+                        "Not specified"}
                     </dd>
                   </div>
                   <div className="flex items-center justify-between gap-3">
@@ -794,7 +774,42 @@ export default function OrderDetailView({
                   </div>
                 </dl>
 
-                {order.deliveryAddress ? (
+                {order.shippingAddress ? (
+                  <div className="mt-5 border-t border-slate-100 pt-4">
+                    <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-400">
+                      Delivery address
+                    </p>
+                    <div className="mt-1.5 flex items-start gap-2 text-sm leading-relaxed text-slate-600">
+                      <MapPin
+                        className="mt-1 size-4 shrink-0 text-brand-500"
+                        aria-hidden="true"
+                      />
+                      <div className="min-w-0 space-y-0.5">
+                        {order.shippingAddress.fullName ||
+                        order.shippingAddress.phone ? (
+                          <p className="font-semibold text-ink">
+                            {[order.shippingAddress.fullName, order.shippingAddress.phone]
+                              .filter(Boolean)
+                              .join(" · ")}
+                          </p>
+                        ) : null}
+                        {order.shippingAddress.address ||
+                        order.shippingAddress.city ? (
+                          <p>
+                            {[order.shippingAddress.address, order.shippingAddress.city]
+                              .filter(Boolean)
+                              .join(", ")}
+                          </p>
+                        ) : null}
+                        {order.shippingAddress.notes ? (
+                          <p className="text-xs text-slate-500">
+                            Note: {order.shippingAddress.notes}
+                          </p>
+                        ) : null}
+                      </div>
+                    </div>
+                  </div>
+                ) : order.deliveryAddress ? (
                   <div className="mt-5 border-t border-slate-100 pt-4">
                     <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-400">
                       Delivery address
@@ -913,12 +928,51 @@ export default function OrderDetailView({
             onConfirm={handleMarkDelivered}
           />
 
+          <ConfirmDialog
+            open={cancelOpen}
+            onOpenChange={setCancelOpen}
+            title="Cancel this order?"
+            description={
+              <>
+                This will cancel your order for{" "}
+                <span className="font-semibold text-ink">
+                  {order.listing.title}
+                </span>
+                . You can&apos;t undo this action.
+              </>
+            }
+            confirmLabel="Yes, cancel order"
+            cancelLabel="Keep order"
+            variant="danger"
+            onConfirm={handleCancelOrder}
+          />
+
+          {/* TODO: Replace this placeholder dialog with the real review submission flow once the reviews backend is available. */}
           {reviewOpen ? (
-            <ReviewDialog
-              order={order}
+            <Modal
+              open
               onClose={() => setReviewOpen(false)}
-              onSubmitted={handleReviewSubmitted}
-            />
+              title="Leave a review"
+              description={`Share how your experience was with “${order.listing.title}”.`}
+              footer={
+                <button
+                  type="button"
+                  data-autofocus
+                  onClick={() => setReviewOpen(false)}
+                  className={cn(secondaryButtonClass, "w-full sm:w-auto")}
+                >
+                  Close
+                </button>
+              }
+            >
+              <div className="space-y-2 text-sm leading-relaxed text-slate-600">
+                <p>
+                  Reviews aren&apos;t connected to the backend yet. Your
+                  delivered order is ready, and this dialog will be wired to the
+                  reviews API once it becomes available.
+                </p>
+              </div>
+            </Modal>
           ) : null}
         </>
       ) : null}

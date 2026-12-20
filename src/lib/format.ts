@@ -52,10 +52,14 @@ export function formatDateTime(value: string | null | undefined): string {
   return DATE_TIME_FORMATTER.format(date);
 }
 
-export function shortOrderId(id: string, orderNumber?: string): string {
+export function shortOrderId(
+  id: string | undefined,
+  orderNumber?: string,
+): string {
   if (orderNumber) return orderNumber;
+  if (!id) return "#------";
   const cleaned = id.replace(/[^a-zA-Z0-9]/g, "").toUpperCase();
-  return `#${cleaned.slice(-6)}`;
+  return cleaned ? `#${cleaned.slice(-6)}` : "#------";
 }
 
 export function initials(name: string): string {

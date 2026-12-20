@@ -19,16 +19,6 @@ const SELLER_SECTIONS: Record<string, { title: string; description: string }> = 
     description:
       "List a new pre-loved item with photos, pricing and a clear description buyers can trust.",
   },
-  sales: {
-    title: "My Sales",
-    description:
-      "Follow orders sold through your storefront and keep buyers updated on delivery.",
-  },
-  purchases: {
-    title: "My Purchases",
-    description:
-      "Items you've bought as a seller, all in one place.",
-  },
   profile: {
     title: "Seller Profile",
     description:

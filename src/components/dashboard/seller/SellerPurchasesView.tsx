@@ -1,0 +1,395 @@
+"use client";
+
+import {
+  Package,
+  PackageSearch,
+  RefreshCw,
+  ShoppingBag,
+  X,
+} from "lucide-react";
+import Link from "next/link";
+import { useEffect, useState } from "react";
+import DataTable, {
+  type DataTableColumn,
+} from "@/components/dashboard/DataTable";
+import EmptyState from "@/components/dashboard/EmptyState";
+import ErrorState from "@/components/dashboard/ErrorState";
+import ListingThumb from "@/components/dashboard/ListingThumb";
+import PageHeader from "@/components/dashboard/PageHeader";
+import Pagination from "@/components/dashboard/Pagination";
+import SearchFilterBar, {
+  type SearchFilterSelect,
+} from "@/components/dashboard/SearchFilterBar";
+import StatusBadge from "@/components/dashboard/StatusBadge";
+import {
+  primaryButtonClass,
+  secondaryButtonClass,
+  subtleButtonClass,
+} from "@/components/dashboard/styles";
+import { cn, formatBDT, formatDate, shortOrderId } from "@/lib/format";
+import { getMyOrders } from "@/lib/services/user";
+import type {
+  Order,
+  OrderStatus,
+  PaginatedOrders,
+  PaymentStatus,
+} from "@/lib/types/user";
+
+const PAGE_SIZE = 8;
+const SEARCH_DEBOUNCE_MS = 350;
+
+type StatusFilter = OrderStatus | "all";
+type PaymentFilter = PaymentStatus | "all";
+
+const STATUS_OPTIONS: Array<{ label: string; value: StatusFilter }> = [
+  { label: "All statuses", value: "all" },
+  { label: "Pending", value: "pending" },
+  { label: "Confirmed", value: "confirmed" },
+  { label: "Shipped", value: "shipped" },
+  { label: "Delivered", value: "delivered" },
+  { label: "Cancelled", value: "cancelled" },
+  { label: "Refunded", value: "refunded" },
+];
+
+const PAYMENT_STATUS_OPTIONS: Array<{ label: string; value: PaymentFilter }> = [
+  { label: "All payments", value: "all" },
+  { label: "Unpaid", value: "unpaid" },
+  { label: "Pending", value: "pending" },
+  { label: "Paid", value: "paid" },
+  { label: "Failed", value: "failed" },
+  { label: "Refunded", value: "refunded" },
+];
+
+const PURCHASE_COLUMNS: DataTableColumn<Order>[] = [
+  {
+    key: "order",
+    header: "Order ID",
+    mobile: "hidden",
+    cell: (order) => (
+      <div>
+        <p className="font-semibold text-ink">
+          {shortOrderId(order.id, order.orderNumber)}
+        </p>
+        <p className="mt-0.5 text-xs text-slate-400">
+          {formatDate(order.createdAt)}
+        </p>
+      </div>
+    ),
+  },
+  {
+    key: "listing",
+    header: "Listing",
+    mobile: "primary",
+    cell: (order) => (
+      <div className="flex items-center gap-3">
+        <ListingThumb
+          image={order.listing.image}
+          title={order.listing.title}
+          className="size-12 rounded-xl"
+        />
+        <div className="min-w-0">
+          <p className="line-clamp-1 text-sm font-semibold text-ink">
+            {order.listing.title}
+          </p>
+          <p className="mt-0.5 text-xs text-slate-400 lg:hidden">
+            {shortOrderId(order.id, order.orderNumber)} ·{" "}
+            {formatDate(order.createdAt)}
+          </p>
+          <p className="mt-0.5 hidden text-xs text-slate-400 lg:block">
+            {order.seller?.businessName || order.seller?.name
+              ? `Sold by ${order.seller?.businessName || order.seller?.name}`
+              : "Marketplace find"}
+          </p>
+        </div>
+      </div>
+    ),
+  },
+  {
+    key: "amount",
+    header: "Amount",
+    mobileLabel: "Amount",
+    cell: (order) => (
+      <span className="whitespace-nowrap font-semibold text-ink">
+        {formatBDT(order.amount)}
+      </span>
+    ),
+  },
+  {
+    key: "payment",
+    header: "Payment",
+    mobileLabel: "Payment",
+    cell: (order) => (
+      <StatusBadge status={order.paymentStatus} kind="payment" />
+    ),
+  },
+  {
+    key: "status",
+    header: "Order status",
+    mobileLabel: "Order status",
+    cell: (order) => (
+      <StatusBadge status={order.orderStatus} kind="order" />
+    ),
+  },
+  {
+    key: "date",
+    header: "Date",
+    mobile: "hidden",
+    cell: (order) => (
+      <span className="whitespace-nowrap text-xs text-slate-500">
+        {formatDate(order.createdAt)}
+      </span>
+    ),
+  },
+];
+
+type PurchasesResult = {
+  key: string;
+  data: PaginatedOrders;
+};
+
+export default function SellerPurchasesView() {
+  const [searchInput, setSearchInput] = useState("");
+  const [search, setSearch] = useState("");
+  const [status, setStatus] = useState<StatusFilter>("all");
+  const [paymentStatus, setPaymentStatus] = useState<PaymentFilter>("all");
+  const [page, setPage] = useState(1);
+  const [reloadKey, setReloadKey] = useState(0);
+
+  const [result, setResult] = useState<PurchasesResult | null>(null);
+  const [error, setError] = useState<{ key: string; message: string } | null>(
+    null,
+  );
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      const nextSearch = searchInput.trim();
+      setSearch(nextSearch);
+      setPage(1);
+    }, SEARCH_DEBOUNCE_MS);
+
+    return () => window.clearTimeout(timer);
+  }, [searchInput]);
+
+  const requestKey = `${page}|${status}|${paymentStatus}|${reloadKey}`;
+
+  useEffect(() => {
+    let cancelled = false;
+
+    getMyOrders({
+      page,
+      limit: PAGE_SIZE,
+      status,
+      paymentStatus,
+    })
+      .then((response) => {
+        if (cancelled) return;
+        setResult({ key: requestKey, data: response.data });
+        setError(null);
+      })
+      .catch((caught: unknown) => {
+        if (cancelled) return;
+        setError({
+          key: requestKey,
+          message:
+            caught instanceof Error && caught.message
+              ? caught.message
+              : "We couldn't load your purchases right now. Please try again.",
+        });
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [requestKey, page, status, paymentStatus]);
+
+  const loading = result?.key !== requestKey && error?.key !== requestKey;
+  const current = result?.key === requestKey ? result : null;
+  const errorMessage = error?.key === requestKey ? error.message : null;
+
+  const loadedOrders = current?.data.data ?? [];
+  const searchNeedle = search.toLowerCase();
+  const orders = searchNeedle
+    ? loadedOrders.filter((order) =>
+        [
+          order.id,
+          order.orderNumber ?? "",
+          order.listing.title,
+          order.listing.category ?? "",
+          order.seller?.businessName ?? "",
+          order.seller?.name ?? "",
+        ]
+          .join(" ")
+          .toLowerCase()
+          .includes(searchNeedle),
+      )
+    : loadedOrders;
+
+  const pagination = current?.data.pagination ?? null;
+  const totalPages =
+    pagination?.totalPages ??
+    Math.max(1, Math.ceil((pagination?.total ?? 0) / PAGE_SIZE));
+  const hasActiveFilters =
+    Boolean(search) || status !== "all" || paymentStatus !== "all";
+
+  const statusFilter: SearchFilterSelect = {
+    id: "seller-purchases-status-filter",
+    label: "Filter purchases by status",
+    value: status,
+    onChange: (value) => {
+      setStatus(value as StatusFilter);
+      setPage(1);
+    },
+    options: STATUS_OPTIONS,
+  };
+
+  const paymentStatusFilter: SearchFilterSelect = {
+    id: "seller-purchases-payment-filter",
+    label: "Filter purchases by payment status",
+    value: paymentStatus,
+    onChange: (value) => {
+      setPaymentStatus(value as PaymentFilter);
+      setPage(1);
+    },
+    options: PAYMENT_STATUS_OPTIONS,
+  };
+
+  function clearFilters() {
+    setSearchInput("");
+    setSearch("");
+    setStatus("all");
+    setPaymentStatus("all");
+    setPage(1);
+  }
+
+  function refresh() {
+    setReloadKey((value) => value + 1);
+  }
+
+  function retry() {
+    setError(null);
+    refresh();
+  }
+
+  return (
+    <div className="space-y-5 sm:space-y-6">
+      <PageHeader
+        eyebrow="Seller workspace"
+        title="My Purchases"
+        description="Items you've bought as a seller, all in one place."
+        action={
+          <>
+            <button
+              type="button"
+              onClick={refresh}
+              disabled={loading}
+              className={secondaryButtonClass}
+            >
+              <RefreshCw
+                className={cn("size-4", loading && "animate-spin")}
+                aria-hidden="true"
+              />
+              Refresh
+            </button>
+            <Link href="/listings" className={primaryButtonClass}>
+              <ShoppingBag className="size-4" aria-hidden="true" />
+              Browse listings
+            </Link>
+          </>
+        }
+      />
+
+      {errorMessage ? (
+        <ErrorState
+          title="We couldn't load your purchases"
+          message={errorMessage}
+          onRetry={retry}
+        />
+      ) : (
+        <>
+          <SearchFilterBar
+            searchValue={searchInput}
+            onSearchChange={setSearchInput}
+            searchLabel="Search purchases"
+            searchPlaceholder="Search by order ID, listing or seller…"
+            filters={[statusFilter, paymentStatusFilter]}
+            actions={
+              hasActiveFilters ? (
+                <button
+                  type="button"
+                  onClick={clearFilters}
+                  className={cn(subtleButtonClass, "h-11 px-4")}
+                >
+                  <X className="size-3.5" aria-hidden="true" />
+                  Clear filters
+                </button>
+              ) : undefined
+            }
+          />
+
+          <DataTable<Order>
+            columns={PURCHASE_COLUMNS}
+            rows={orders}
+            getRowKey={(order) => order.id}
+            loading={loading}
+            skeletonRows={PAGE_SIZE}
+            emptyState={
+              hasActiveFilters ? (
+                <EmptyState
+                  icon={PackageSearch}
+                  title="No purchases match your filters"
+                  description={
+                    search
+                      ? `We couldn't find any purchases matching “${search}”${
+                          status !== "all"
+                            ? ` with the “${status}” status`
+                            : ""
+                        }. Try a different search or clear the filters.`
+                      : "You don't have any purchases with these filters right now."
+                  }
+                  action={
+                    <button
+                      type="button"
+                      onClick={clearFilters}
+                      className={secondaryButtonClass}
+                    >
+                      <X className="size-4" aria-hidden="true" />
+                      Clear filters
+                    </button>
+                  }
+                />
+              ) : (
+                <EmptyState
+                  icon={Package}
+                  title="You haven't bought anything yet"
+                  description="When you buy something on Bechedaw.com, it will appear here so you can keep track of it."
+                  action={
+                    <Link href="/listings" className={primaryButtonClass}>
+                      <ShoppingBag className="size-4" aria-hidden="true" />
+                      Browse listings
+                    </Link>
+                  }
+                />
+              )
+            }
+            footer={
+              !loading && current && loadedOrders.length > 0 && pagination ? (
+                <Pagination
+                  page={pagination.page}
+                  totalPages={totalPages}
+                  totalItems={pagination.total}
+                  pageSize={pagination.limit || PAGE_SIZE}
+                  onPageChange={(nextPage) => {
+                    setPage(nextPage);
+                    if (typeof window !== "undefined") {
+                      window.scrollTo({ top: 0, behavior: "smooth" });
+                    }
+                  }}
+                />
+              ) : undefined
+            }
+          />
+        </>
+      )}
+    </div>
+  );
+}

@@ -13,7 +13,6 @@ import { useEffect, useState } from "react";
 import DataTable, {
   type DataTableColumn,
 } from "@/components/dashboard/DataTable";
-import DemoDataNotice from "@/components/dashboard/DemoDataNotice";
 import EmptyState from "@/components/dashboard/EmptyState";
 import ErrorState from "@/components/dashboard/ErrorState";
 import ListingThumb from "@/components/dashboard/ListingThumb";
@@ -35,12 +34,14 @@ import type {
   Order,
   OrderStatus,
   PaginatedOrders,
+  PaymentStatus,
 } from "@/lib/types/user";
 
 const PAGE_SIZE = 6;
 const SEARCH_DEBOUNCE_MS = 350;
 
 type StatusFilter = OrderStatus | "all";
+type PaymentFilter = PaymentStatus | "all";
 
 const STATUS_OPTIONS: Array<{ label: string; value: StatusFilter }> = [
   { label: "All statuses", value: "all" },
@@ -49,6 +50,16 @@ const STATUS_OPTIONS: Array<{ label: string; value: StatusFilter }> = [
   { label: "Shipped", value: "shipped" },
   { label: "Delivered", value: "delivered" },
   { label: "Cancelled", value: "cancelled" },
+  { label: "Refunded", value: "refunded" },
+];
+
+const PAYMENT_STATUS_OPTIONS: Array<{ label: string; value: PaymentFilter }> = [
+  { label: "All payments", value: "all" },
+  { label: "Unpaid", value: "unpaid" },
+  { label: "Pending", value: "pending" },
+  { label: "Paid", value: "paid" },
+  { label: "Failed", value: "failed" },
+  { label: "Refunded", value: "refunded" },
 ];
 
 const ORDER_COLUMNS: DataTableColumn<Order>[] = [
@@ -153,13 +164,13 @@ const ORDER_COLUMNS: DataTableColumn<Order>[] = [
 type OrdersResult = {
   key: string;
   data: PaginatedOrders;
-  isMock: boolean;
 };
 
 export default function UserOrdersView() {
   const [searchInput, setSearchInput] = useState("");
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState<StatusFilter>("all");
+  const [paymentStatus, setPaymentStatus] = useState<PaymentFilter>("all");
   const [page, setPage] = useState(1);
   const [reloadKey, setReloadKey] = useState(0);
 
@@ -179,7 +190,7 @@ export default function UserOrdersView() {
     return () => window.clearTimeout(timer);
   }, [searchInput]);
 
-  const requestKey = `${page}|${status}|${search}|${reloadKey}`;
+  const requestKey = `${page}|${status}|${paymentStatus}|${reloadKey}`;
 
   useEffect(() => {
     let cancelled = false;
@@ -188,14 +199,13 @@ export default function UserOrdersView() {
       page,
       limit: PAGE_SIZE,
       status,
-      search,
+      paymentStatus,
     })
       .then((response) => {
         if (cancelled) return;
         setResult({
           key: requestKey,
           data: response.data,
-          isMock: response.isMock,
         });
         setError(null);
       })
@@ -213,19 +223,36 @@ export default function UserOrdersView() {
     return () => {
       cancelled = true;
     };
-  }, [requestKey, page, status, search]);
+  }, [requestKey, page, status, paymentStatus]);
 
   const loading =
     result?.key !== requestKey && error?.key !== requestKey;
   const current = result?.key === requestKey ? result : null;
   const errorMessage = error?.key === requestKey ? error.message : null;
 
-  const orders = current?.data.data ?? [];
+  const loadedOrders = current?.data.data ?? [];
+  const searchNeedle = search.trim().toLowerCase();
+  const orders = searchNeedle
+    ? loadedOrders.filter((order) =>
+        [
+          order.id,
+          order.orderNumber ?? "",
+          order.listing.title,
+          order.listing.category ?? "",
+          order.seller?.businessName ?? "",
+          order.seller?.name ?? "",
+        ]
+          .join(" ")
+          .toLowerCase()
+          .includes(searchNeedle),
+      )
+    : loadedOrders;
   const pagination = current?.data.pagination ?? null;
   const totalPages =
     pagination?.totalPages ??
     Math.max(1, Math.ceil((pagination?.total ?? 0) / PAGE_SIZE));
-  const hasActiveFilters = Boolean(search) || status !== "all";
+  const hasActiveFilters =
+    Boolean(search) || status !== "all" || paymentStatus !== "all";
 
   const statusFilter: SearchFilterSelect = {
     id: "order-status-filter",
@@ -238,10 +265,22 @@ export default function UserOrdersView() {
     options: STATUS_OPTIONS,
   };
 
+  const paymentStatusFilter: SearchFilterSelect = {
+    id: "order-payment-status-filter",
+    label: "Filter orders by payment status",
+    value: paymentStatus,
+    onChange: (value) => {
+      setPaymentStatus(value as PaymentFilter);
+      setPage(1);
+    },
+    options: PAYMENT_STATUS_OPTIONS,
+  };
+
   function clearFilters() {
     setSearchInput("");
     setSearch("");
     setStatus("all");
+    setPaymentStatus("all");
     setPage(1);
   }
 
@@ -290,17 +329,12 @@ export default function UserOrdersView() {
         />
       ) : (
         <>
-          <DemoDataNotice
-            show={Boolean(current?.isMock)}
-            message="Preview data — the orders API isn't connected yet, so this list uses sample orders from src/lib/mock. Search, status filters and pagination work on the sample set."
-          />
-
           <SearchFilterBar
             searchValue={searchInput}
             onSearchChange={setSearchInput}
             searchLabel="Search orders"
             searchPlaceholder="Search by order ID, listing, category or seller…"
-            filters={[statusFilter]}
+            filters={[statusFilter, paymentStatusFilter]}
             actions={
               hasActiveFilters ? (
                 <button
@@ -361,7 +395,10 @@ export default function UserOrdersView() {
               )
             }
             footer={
-              !loading && current && orders.length > 0 && pagination ? (
+              !loading &&
+              current &&
+              loadedOrders.length > 0 &&
+              pagination ? (
                 <Pagination
                   page={pagination.page}
                   totalPages={totalPages}
@@ -378,7 +415,7 @@ export default function UserOrdersView() {
             }
           />
 
-          {!loading && current && orders.length > 0 ? (
+          {!loading && current && loadedOrders.length > 0 ? (
             <p className={cn(panelClass, "px-4 py-3 text-[11px] leading-relaxed text-slate-400 sm:px-5")}>
               Tip: open an order to see its delivery timeline. You can mark a
               shipped order as delivered once it arrives, then leave a review.

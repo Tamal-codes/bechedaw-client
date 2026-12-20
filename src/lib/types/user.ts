@@ -3,7 +3,8 @@ export type OrderStatus =
   | "confirmed"
   | "shipped"
   | "delivered"
-  | "cancelled";
+  | "cancelled"
+  | "refunded";
 
 export type PaymentStatus =
   | "unpaid"
@@ -41,6 +42,22 @@ export type OrderParty = {
   avatar?: string | null;
 };
 
+export type OrderPayment = {
+  transactionId: string;
+  method: string;
+  status: string;
+  amount: number;
+  createdAt?: string | null;
+};
+
+export type OrderShippingAddress = {
+  fullName: string;
+  phone: string;
+  address: string;
+  city: string;
+  notes: string;
+};
+
 export type OrderTimelineEvent = {
   status: OrderStatus;
   label?: string;
@@ -74,9 +91,12 @@ export type Order = {
   updatedAt?: string;
   deliveredAt?: string | null;
   seller?: OrderParty;
+  buyer?: OrderParty;
   deliveryAddress?: string;
+  shippingAddress?: OrderShippingAddress;
   buyerNote?: string;
   timeline?: OrderTimelineEvent[];
+  payments?: OrderPayment[];
   isReviewed?: boolean;
   review?: UserReview | null;
 };

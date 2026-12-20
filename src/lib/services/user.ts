@@ -2,17 +2,22 @@
 
 import { apiFetch, ApiError, isMockableApiError } from "@/lib/api";
 import {
-  MOCK_ORDERS,
   MOCK_REVIEWS,
   MOCK_USER_PROFILE,
   MOCK_USER_STATS,
   MOCK_WISHLIST,
 } from "@/lib/mock/user";
 import type {
+  ListingSummary,
   Order,
+  OrderPayment,
+  OrderParty,
+  OrderShippingAddress,
   OrderStatus,
+  OrderTimelineEvent,
   PaginatedOrders,
   PaginationMeta,
+  PaymentStatus,
   SellerApplication,
   SellerApplicationInput,
   SubmitReviewInput,
@@ -105,8 +110,372 @@ export type MyOrdersQuery = {
   page?: number;
   limit?: number;
   status?: OrderStatus | "all";
-  search?: string;
+  paymentStatus?: PaymentStatus | "all";
 };
+
+export type SellerSalesQuery = {
+  page?: number;
+  limit?: number;
+  status?: OrderStatus | "all";
+};
+
+type OrdersEnvelope = {
+  success?: boolean;
+  data?: unknown;
+  pagination?: unknown;
+};
+
+function asRecord(value: unknown): Record<string, unknown> {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {};
+}
+
+function toText(value: unknown, fallback = ""): string {
+  if (typeof value === "string") return value;
+  if (typeof value === "number" && Number.isFinite(value)) return String(value);
+  return fallback;
+}
+
+function toNumber(value: unknown, fallback = 0): number {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : fallback;
+}
+
+function normalizeId(value: unknown): string {
+  if (typeof value === "string") return value.trim();
+  if (typeof value === "number") return String(value);
+
+  const record = asRecord(value);
+  if (typeof record.$oid === "string") return record.$oid.trim();
+  if (typeof record._id === "string") return record._id.trim();
+  return "";
+}
+
+function normalizeImages(value: unknown, fallback?: unknown): string[] {
+  const list = Array.isArray(value) ? value : [];
+  const images = list
+    .map((image) => {
+      if (typeof image === "string") return image.trim();
+      const record = asRecord(image);
+      return toText(record.url ?? record.secure_url ?? record.src).trim();
+    })
+    .filter(Boolean);
+
+  if (images.length > 0) return images;
+
+  const single = toText(fallback).trim();
+  return single ? [single] : [];
+}
+
+function normalizeOrderStatus(
+  value: unknown,
+  fallback: OrderStatus = "pending",
+): OrderStatus {
+  const status = toText(value).trim().toLowerCase();
+  if (status === "processing") return "confirmed";
+  if (status === "canceled") return "cancelled";
+  if (
+    status === "pending" ||
+    status === "confirmed" ||
+    status === "shipped" ||
+    status === "delivered" ||
+    status === "cancelled" ||
+    status === "refunded"
+  ) {
+    return status;
+  }
+  return fallback;
+}
+
+function normalizePaymentStatus(
+  value: unknown,
+  fallback: PaymentStatus = "unpaid",
+): PaymentStatus {
+  const status = toText(value).trim().toLowerCase();
+  if (
+    status === "unpaid" ||
+    status === "pending" ||
+    status === "paid" ||
+    status === "failed" ||
+    status === "refunded"
+  ) {
+    return status;
+  }
+  if (status === "completed" || status === "success") return "paid";
+  if (status === "cancelled" || status === "canceled") return "failed";
+  return fallback;
+}
+
+function normalizeTimeline(value: unknown): OrderTimelineEvent[] {
+  if (!Array.isArray(value)) return [];
+
+  return value.map((entry) => {
+    const record = asRecord(entry);
+    const at = record.at ?? record.timestamp;
+    const note = record.note ?? record.description;
+
+    return {
+      status: normalizeOrderStatus(record.status, "pending"),
+      label: toText(record.label).trim() || undefined,
+      description: toText(note).trim() || undefined,
+      timestamp:
+        typeof at === "string" || at === null ? at : undefined,
+    };
+  });
+}
+
+function normalizePayment(value: unknown): OrderPayment {
+  const record = asRecord(value);
+
+  return {
+    transactionId: toText(record.transactionId).trim(),
+    method: toText(record.method).trim(),
+    status: toText(record.status, "pending").trim().toLowerCase(),
+    amount: toNumber(record.amount),
+    createdAt:
+      typeof record.createdAt === "string" || record.createdAt === null
+        ? record.createdAt
+        : undefined,
+  };
+}
+
+function normalizeShippingAddress(
+  value: unknown,
+): OrderShippingAddress | undefined {
+  if (typeof value === "string") {
+    const address = value.trim();
+    if (!address) return undefined;
+    return { fullName: "", phone: "", address, city: "", notes: "" };
+  }
+
+  const record = asRecord(value);
+  if (Object.keys(record).length === 0) return undefined;
+
+  const address = {
+    fullName: toText(record.fullName).trim(),
+    phone: toText(record.phone).trim(),
+    address: toText(record.address).trim(),
+    city: toText(record.city).trim(),
+    notes: toText(record.notes).trim(),
+  };
+
+  return Object.values(address).some(Boolean) ? address : undefined;
+}
+
+function normalizeParty(
+  raw: unknown,
+  fallback?: {
+    id?: unknown;
+    name?: unknown;
+    email?: unknown;
+    phone?: unknown;
+    businessName?: unknown;
+    image?: unknown;
+  },
+): OrderParty | undefined {
+  const record = asRecord(raw);
+  const id = normalizeId(record._id ?? record.id ?? fallback?.id);
+  const name = toText(record.name ?? fallback?.name).trim();
+  const email = toText(record.email ?? fallback?.email).trim();
+  const phone = toText(record.phone ?? fallback?.phone).trim();
+  const businessName = toText(
+    record.businessName ?? record.storeName ?? fallback?.businessName,
+  ).trim();
+  const avatarValue =
+    typeof record.image === "string"
+      ? record.image
+      : typeof record.avatar === "string"
+        ? record.avatar
+        : typeof fallback?.image === "string"
+          ? fallback.image
+          : null;
+
+  if (!id && !name && !email && !phone && !businessName && !avatarValue) {
+    return undefined;
+  }
+
+  return {
+    id: id || undefined,
+    name,
+    email: email || undefined,
+    phone: phone || undefined,
+    businessName: businessName || undefined,
+    avatar: avatarValue,
+  };
+}
+
+function normalizeListingSummary(record: Record<string, unknown>): ListingSummary {
+  const rawListing = asRecord(record.listing);
+  const images = normalizeImages(
+    rawListing.images,
+    rawListing.image ??
+      rawListing.thumbnail ??
+      record.listingImage ??
+      record.image,
+  );
+  const image =
+    images[0] ??
+    toText(rawListing.image ?? rawListing.thumbnail ?? record.listingImage).trim();
+  const title =
+    toText(
+      rawListing.title ?? rawListing.name ?? record.listingTitle ?? record.title,
+      "Listing",
+    ).trim() || "Listing";
+  const price = toNumber(
+    rawListing.price,
+    toNumber(record.unitPrice ?? record.amount),
+  );
+
+  return {
+    id: normalizeId(rawListing._id ?? rawListing.id ?? record.listingId),
+    title,
+    price,
+    image,
+    category:
+      toText(
+        rawListing.category ?? record.listingCategory ?? record.categoryName,
+      ).trim() || undefined,
+    condition:
+      toText(
+        rawListing.condition ??
+          record.listingCondition ??
+          record.condition,
+      ).trim() || undefined,
+    location:
+      toText(
+        rawListing.location ?? record.listingLocation ?? record.location,
+      ).trim() || undefined,
+    sellerName:
+      toText(rawListing.sellerName ?? record.sellerName).trim() || undefined,
+  };
+}
+
+/**
+ * Maps the backend order document (detail or flat list item) to the shape the
+ * dashboard components consume.
+ */
+function normalizeOrder(
+  raw: unknown,
+  fallbackId = "",
+  index = 0,
+): Order {
+  const record = asRecord(raw);
+  const listing = normalizeListingSummary(record);
+  const timeline = normalizeTimeline(record.timeline);
+  const payments = Array.isArray(record.payments)
+    ? record.payments.map(normalizePayment)
+    : [];
+  const shippingAddress = normalizeShippingAddress(record.shippingAddress);
+  const seller = normalizeParty(record.seller, {
+    id: record.sellerId,
+    name: record.sellerName,
+    businessName: record.sellerBusinessName,
+    email: record.sellerEmail,
+    phone: record.sellerPhone,
+    image: record.sellerImage,
+  });
+  const buyer = normalizeParty(record.buyer, {
+    id: record.buyerId,
+    name: record.buyerName,
+    email: record.buyerEmail,
+    phone: record.buyerPhone,
+    image: record.buyerImage,
+  });
+
+  const amount = toNumber(record.amount ?? record.total, listing.price);
+  const quantity = Math.max(
+    1,
+    Math.floor(toNumber(record.quantity, 1)) || 1,
+  );
+  const unitPrice = toNumber(record.unitPrice, listing.price || amount);
+  const subtotal = toNumber(record.subtotal, unitPrice * quantity);
+  const firstPayment = payments[0];
+  const deliveredEvent = timeline.find(
+    (event) => event.status === "delivered",
+  );
+  const deliveredAtRaw = record.deliveredAt;
+  const deliveredAt =
+    typeof deliveredAtRaw === "string" && deliveredAtRaw.trim()
+      ? deliveredAtRaw
+      : deliveredEvent?.timestamp ?? null;
+  const deliveryAddress = shippingAddress
+    ? [
+        shippingAddress.fullName,
+        shippingAddress.phone,
+        shippingAddress.address,
+        shippingAddress.city,
+        shippingAddress.notes,
+      ]
+        .map((part) => part.trim())
+        .filter(Boolean)
+        .join(", ")
+    : toText(record.deliveryAddress).trim();
+
+  const orderNumber = toText(record.orderNumber).trim();
+
+  return {
+    id:
+      normalizeId(record._id ?? record.id) ||
+      fallbackId ||
+      `order_${index}`,
+    orderNumber: orderNumber || undefined,
+    listing,
+    quantity,
+    unitPrice,
+    subtotal,
+    shippingFee: toNumber(record.shippingFee),
+    discount: toNumber(record.discount),
+    amount,
+    paymentStatus: normalizePaymentStatus(record.paymentStatus),
+    paymentMethod:
+      toText(record.paymentMethod ?? firstPayment?.method).trim() || undefined,
+    orderStatus: normalizeOrderStatus(record.status ?? record.orderStatus),
+    createdAt: toText(record.createdAt),
+    updatedAt: toText(record.updatedAt).trim() || undefined,
+    deliveredAt,
+    seller,
+    buyer,
+    deliveryAddress: deliveryAddress || undefined,
+    shippingAddress,
+    timeline: timeline.length > 0 ? timeline : undefined,
+    payments,
+    isReviewed: record.isReviewed === true || Boolean(record.review),
+  };
+}
+
+function parseOrdersPayload(payload: unknown): {
+  items: unknown[];
+  pagination: Partial<PaginationMeta> | undefined;
+} {
+  if (Array.isArray(payload)) {
+    return { items: payload, pagination: undefined };
+  }
+
+  const envelope = asRecord(payload);
+  return {
+    items: Array.isArray(envelope.data) ? envelope.data : [],
+    pagination: envelope.pagination
+      ? (asRecord(envelope.pagination) as Partial<PaginationMeta>)
+      : undefined,
+  };
+}
+
+function buildOrderQuery(
+  page: number,
+  limit: number,
+  status?: OrderStatus | "all",
+  paymentStatus?: PaymentStatus | "all",
+): string {
+  const query = new URLSearchParams();
+  query.set("page", String(page));
+  query.set("limit", String(limit));
+  if (status && status !== "all") query.set("status", status);
+  if (paymentStatus && paymentStatus !== "all") {
+    query.set("paymentStatus", paymentStatus);
+  }
+  return query.toString();
+}
 
 export async function getUserStats(): Promise<
   ServiceResult<UserDashboardStats>
@@ -133,114 +502,93 @@ export async function getMyOrders({
   page = 1,
   limit = 6,
   status = "all",
-  search = "",
+  paymentStatus = "all",
 }: MyOrdersQuery = {}): Promise<ServiceResult<PaginatedOrders>> {
-  const query = new URLSearchParams();
-  query.set("page", String(page));
-  query.set("limit", String(limit));
-  if (status !== "all") query.set("status", status);
-  if (search.trim()) query.set("search", search.trim());
-
-  return withMock(
-    async () => {
-      const raw = await apiFetch<PaginatedOrders | Order[]>(
-        `/orders/my?${query.toString()}`,
-      );
-
-      if (Array.isArray(raw)) {
-        return {
-          data: raw,
-          pagination: buildPagination(undefined, page, limit, raw.length),
-        };
-      }
-
-      const list = Array.isArray(raw?.data) ? raw.data : [];
-      return {
-        data: list,
-        pagination: buildPagination(raw?.pagination, page, limit, list.length),
-      };
-    },
-    () => {
-      const needle = search.trim().toLowerCase();
-      const filtered = MOCK_ORDERS.filter((order) => {
-        if (status !== "all" && order.orderStatus !== status) return false;
-        if (!needle) return true;
-
-        const haystack = [
-          order.id,
-          order.orderNumber ?? "",
-          order.listing.title,
-          order.listing.category ?? "",
-          order.seller?.businessName ?? "",
-          order.seller?.name ?? "",
-        ]
-          .join(" ")
-          .toLowerCase();
-
-        return haystack.includes(needle);
-      });
-
-      const total = filtered.length;
-      const totalPages = Math.max(1, Math.ceil(total / limit));
-      const safePage = Math.min(Math.max(1, page), totalPages);
-      const start = (safePage - 1) * limit;
-
-      return {
-        data: clone(filtered.slice(start, start + limit)),
-        pagination: {
-          page: safePage,
-          limit,
-          total,
-          totalPages,
-          hasNextPage: safePage < totalPages,
-          hasPrevPage: safePage > 1,
-        },
-      };
-    },
+  const payload = await apiFetch<OrdersEnvelope | unknown[] | null>(
+    `/orders/my?${buildOrderQuery(page, limit, status, paymentStatus)}`,
+    { rawEnvelope: true },
   );
+  const { items, pagination } = parseOrdersPayload(payload);
+  const data = items.map((item, index) => normalizeOrder(item, "", index));
+
+  return {
+    data: {
+      data,
+      pagination: buildPagination(pagination, page, limit, data.length),
+    },
+    isMock: false,
+  };
+}
+
+export async function getSellerSales({
+  page = 1,
+  limit = 8,
+  status = "all",
+}: SellerSalesQuery = {}): Promise<ServiceResult<PaginatedOrders>> {
+  const payload = await apiFetch<OrdersEnvelope | unknown[] | null>(
+    `/orders/sales?${buildOrderQuery(page, limit, status)}`,
+    { rawEnvelope: true },
+  );
+  const { items, pagination } = parseOrdersPayload(payload);
+  const data = items.map((item, index) => normalizeOrder(item, "", index));
+
+  return {
+    data: {
+      data,
+      pagination: buildPagination(pagination, page, limit, data.length),
+    },
+    isMock: false,
+  };
 }
 
 export async function getOrderById(
   id: string,
 ): Promise<ServiceResult<Order>> {
-  try {
-    const data = await apiFetch<Order>(`/orders/${encodeURIComponent(id)}`);
-    return { data, isMock: false };
-  } catch (error) {
-    if (!isMockableApiError(error)) throw error;
+  const raw = await apiFetch<unknown>(`/orders/${encodeURIComponent(id)}`);
 
-    const mock = MOCK_ORDERS.find((order) => order.id === id);
-    if (!mock) {
-      throw new ApiError(
-        "We couldn't find that order. It may have been removed.",
-        404,
-        { code: "ORDER_NOT_FOUND" },
-      );
-    }
-
-    return { data: clone(mock), isMock: true };
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    throw new ApiError(
+      "We couldn't find that order. It may have been removed.",
+      404,
+      { code: "ORDER_NOT_FOUND" },
+    );
   }
+
+  return { data: normalizeOrder(raw, id), isMock: false };
+}
+
+async function patchOrderAction(
+  id: string,
+  action: "deliver" | "cancel" | "ship",
+): Promise<ServiceResult<Order | null>> {
+  const raw = await apiFetch<unknown>(
+    `/orders/${encodeURIComponent(id)}/${action}`,
+    { method: "PATCH" },
+  );
+  const order =
+    raw && typeof raw === "object" && !Array.isArray(raw)
+      ? normalizeOrder(raw, id)
+      : null;
+
+  return { data: order, isMock: false };
 }
 
 export async function markOrderDelivered(
   id: string,
 ): Promise<ServiceResult<Order | null>> {
-  return withMock(
-    async () =>
-      (await apiFetch<Order | null>(
-        `/orders/${encodeURIComponent(id)}/deliver`,
-        { method: "PATCH" },
-      )) ?? null,
-    () => {
-      const mock = MOCK_ORDERS.find((order) => order.id === id);
-      if (!mock) return null;
-      return {
-        ...clone(mock),
-        orderStatus: "delivered",
-        deliveredAt: new Date().toISOString(),
-      };
-    },
-  );
+  return patchOrderAction(id, "deliver");
+}
+
+export async function cancelOrder(
+  id: string,
+): Promise<ServiceResult<Order | null>> {
+  return patchOrderAction(id, "cancel");
+}
+
+export async function markOrderShipped(
+  id: string,
+): Promise<ServiceResult<Order | null>> {
+  return patchOrderAction(id, "ship");
 }
 
 export async function getMyReviews(): Promise<
@@ -260,41 +608,23 @@ export async function getMyReviews(): Promise<
 export async function submitReview(
   input: SubmitReviewInput,
 ): Promise<ServiceResult<UserReview>> {
-  return withMock(
-    async () => {
-      const raw = normalizeReview(
-        await apiFetch<UserReview>("/reviews", {
-          method: "POST",
-          body: input,
-        }),
-        0,
-      );
-      return {
-        ...raw,
-        orderId: raw.orderId ?? input.orderId,
-        rating: raw.rating || input.rating,
-        comment: raw.comment || input.comment,
-      };
-    },
-    () => {
-      const order = MOCK_ORDERS.find((item) => item.id === input.orderId);
-      return {
-        id: `rev_mock_${Date.now()}`,
-        orderId: input.orderId,
-        listing: order
-          ? clone(order.listing)
-          : {
-              id: "lst_unknown",
-              title: "Pre-loved find",
-              price: 0,
-              image: "",
-            },
-        rating: input.rating,
-        comment: input.comment,
-        createdAt: new Date().toISOString(),
-      };
-    },
+  const raw = normalizeReview(
+    await apiFetch<UserReview>("/reviews", {
+      method: "POST",
+      body: input,
+    }),
+    0,
   );
+
+  return {
+    data: {
+      ...raw,
+      orderId: raw.orderId ?? input.orderId,
+      rating: raw.rating || input.rating,
+      comment: raw.comment || input.comment,
+    },
+    isMock: false,
+  };
 }
 
 export async function getMyProfile(
