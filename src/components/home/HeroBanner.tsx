@@ -118,6 +118,7 @@ export default function HeroBanner() {
             <motion.form
               variants={ITEM}
               action="/listings"
+              method="get"
               role="search"
               className="mt-8 flex flex-col gap-2 rounded-2xl bg-white p-2 shadow-[0_24px_60px_-28px_rgba(11,23,69,0.4)] ring-1 ring-slate-900/5 sm:flex-row sm:items-center"
             >
@@ -129,7 +130,7 @@ export default function HeroBanner() {
                 <span className="sr-only">Search listings</span>
                 <input
                   type="search"
-                  name="q"
+                  name="search"
                   placeholder="Phones, furniture…"
                   className="w-full min-w-0 bg-transparent text-sm font-medium text-ink outline-none placeholder:font-normal placeholder:text-slate-400"
                 />

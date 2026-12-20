@@ -13,8 +13,12 @@ import {
   Sparkles,
 } from "lucide-react";
 import Link from "next/link";
-import { useState, type FormEvent } from "react";
+import { useState, useEffect, type FormEvent } from "react";
 import { Logo } from "@/components/ui/Logo";
+import {
+  getPublicCategories,
+  type PublicCategory,
+} from "@/lib/services/public";
 
 const QUICK_LINKS = [
   { label: "Home", href: "/" },
@@ -77,6 +81,29 @@ const SOCIALS = [
 export default function Footer() {
   const [email, setEmail] = useState("");
   const [subscribed, setSubscribed] = useState(false);
+  const [categories, setCategories] = useState<PublicCategory[]>([]);
+  const [categoriesStatus, setCategoriesStatus] = useState<
+    "loading" | "ready" | "error"
+  >("loading");
+
+  useEffect(() => {
+    let cancelled = false;
+
+    getPublicCategories()
+      .then((items) => {
+        if (cancelled) return;
+        setCategories(items.slice(0, 5));
+        setCategoriesStatus("ready");
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setCategoriesStatus("error");
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const handleSubscribe = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -206,7 +233,7 @@ export default function Footer() {
         {/* Main footer columns */}
         <div className="grid gap-12 pb-14 pt-16 sm:grid-cols-2 lg:grid-cols-12 lg:gap-8 lg:pt-20">
           {/* Brand */}
-          <div className="sm:col-span-2 lg:col-span-4">
+          <div className="sm:col-span-2 lg:col-span-3">
             <Logo variant="light" />
             <p className="mt-5 max-w-sm text-sm leading-relaxed text-white/65">
               Your neighbourhood&apos;s trusted marketplace for pre-loved
@@ -262,6 +289,50 @@ export default function Footer() {
             </ul>
           </div>
 
+          {/* Categories */}
+          <div className="lg:col-span-2">
+            <h3 className="text-[11px] font-semibold uppercase tracking-[0.2em] text-white/40">
+              Categories
+            </h3>
+            <ul className="mt-5 space-y-3">
+              {categoriesStatus === "loading" ? (
+                Array.from({ length: 4 }, (_, index) => (
+                  <li
+                    key={index}
+                    aria-hidden="true"
+                    className="h-4 w-28 animate-pulse rounded-full bg-white/10"
+                  />
+                ))
+              ) : categoriesStatus === "error" ? (
+                <li className="text-sm text-white/55">
+                  Categories are unavailable right now.
+                </li>
+              ) : categories.length === 0 ? (
+                <li className="text-sm text-white/55">No categories yet.</li>
+              ) : (
+                categories.map((category) => (
+                  <li key={category._id}>
+                    <Link
+                      href={`/categories/${encodeURIComponent(category._id)}`}
+                      className="block w-fit max-w-full truncate text-sm text-white/65 transition hover:text-white"
+                    >
+                      {category.name}
+                    </Link>
+                  </li>
+                ))
+              )}
+              <li>
+                <Link
+                  href="/categories"
+                  className="inline-flex items-center gap-1 text-sm font-semibold text-brand-300 transition hover:text-white"
+                >
+                  All categories
+                  <ArrowUpRight className="size-3.5" aria-hidden="true" />
+                </Link>
+              </li>
+            </ul>
+          </div>
+
           {/* Support & legal */}
           <div className="lg:col-span-2">
             <h3 className="text-[11px] font-semibold uppercase tracking-[0.2em] text-white/40">
@@ -282,7 +353,7 @@ export default function Footer() {
           </div>
 
           {/* Contact */}
-          <div className="sm:col-span-2 lg:col-span-4">
+          <div className="sm:col-span-2 lg:col-span-3">
             <h3 className="text-[11px] font-semibold uppercase tracking-[0.2em] text-white/40">
               Get in Touch
             </h3>

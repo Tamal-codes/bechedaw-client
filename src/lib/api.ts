@@ -292,11 +292,20 @@ export async function apiFetch<T>(
   return payload as T;
 }
 
+export type ApiGetOptions = {
+  /** Return the complete JSON envelope instead of only its `data` field. */
+  rawEnvelope?: boolean;
+};
+
 /**
  * Public GET request.
  * Does not send authentication tokens or cookies.
  */
-export async function apiGet<T>(path: string): Promise<T> {
+export async function apiGet<T>(
+  path: string,
+  options: ApiGetOptions = {},
+): Promise<T> {
+  const { rawEnvelope = false } = options;
   const url = `${API_BASE_URL}${path.startsWith("/") ? path : `/${path}`}`;
 
   let response: Response;
@@ -382,7 +391,7 @@ export async function apiGet<T>(path: string): Promise<T> {
     }
 
     if ("success" in envelope || "data" in envelope) {
-      return envelope.data as T;
+      return (rawEnvelope ? payload : envelope.data) as T;
     }
   }
 

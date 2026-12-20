@@ -31,6 +31,10 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { signOut, useSession } from "@/lib/auth-client";
+import {
+  getPublicCategories,
+  type PublicCategory,
+} from "@/lib/services/public";
 
 type Role = "admin" | "user" | "seller";
 type SellerStatus = "pending" | "approved" | "rejected";
@@ -57,12 +61,7 @@ function normalizeSellerStatus(
     : undefined;
 }
 
-type CategoryLink = {
-  label: string;
-  href: string;
-  blurb: string;
-  icon: ComponentType<{ className?: string }>;
-};
+type CategoryIcon = ComponentType<{ className?: string }>;
 
 const PRIMARY_LINKS = [
   { label: "Home", href: "/" },
@@ -74,44 +73,64 @@ const SECONDARY_LINKS = [
   { label: "Contact", href: "/contact" },
 ];
 
-const CATEGORIES: CategoryLink[] = [
+const CATEGORY_ICON_RULES: Array<{
+  keywords: string[];
+  icon: CategoryIcon;
+}> = [
   {
-    label: "Electronics",
-    href: "/categories/electronics",
-    blurb: "Phones, laptops & audio",
+    keywords: [
+      "electronic",
+      "phone",
+      "laptop",
+      "computer",
+      "audio",
+      "tech",
+      "camera",
+    ],
     icon: Laptop,
   },
   {
-    label: "Furniture",
-    href: "/categories/furniture",
-    blurb: "Sofas, desks & decor",
+    keywords: ["furniture", "sofa", "decor", "interior"],
     icon: Sofa,
   },
   {
-    label: "Vehicles",
-    href: "/categories/vehicles",
-    blurb: "Cars, bikes & parts",
+    keywords: ["vehicle", "car", "bike", "motor", "automotive"],
     icon: Car,
   },
   {
-    label: "Books",
-    href: "/categories/books",
-    blurb: "Textbooks & novels",
+    keywords: ["book", "stationery", "education", "textbook"],
     icon: BookOpen,
   },
   {
-    label: "Fashion",
-    href: "/categories/fashion",
-    blurb: "Clothing & accessories",
+    keywords: ["fashion", "clothing", "apparel", "shoe", "accessor", "beauty"],
     icon: Shirt,
   },
   {
-    label: "Home Appliances",
-    href: "/categories/home-appliances",
-    blurb: "Kitchen & living",
+    keywords: ["appliance", "kitchen", "gadget"],
     icon: Microwave,
   },
 ];
+
+function resolveCategoryIcon(name: string): CategoryIcon {
+  const value = name.toLowerCase();
+  const match = CATEGORY_ICON_RULES.find((rule) =>
+    rule.keywords.some((keyword) => value.includes(keyword)),
+  );
+  return match?.icon ?? Tag;
+}
+
+function categoryHref(category: PublicCategory): string {
+  return `/categories/${encodeURIComponent(category._id)}`;
+}
+
+function categoryBlurb(category: PublicCategory): string {
+  const description = category.description?.trim();
+  if (description) return description;
+  const count = Number.isFinite(category.listingCount)
+    ? category.listingCount
+    : 0;
+  return `${count} ${count === 1 ? "listing" : "listings"}`;
+}
 
 const ROLE_LABEL: Record<Role, string> = {
   admin: "Admin",
@@ -166,6 +185,7 @@ function NavSearch({ className = "" }: { className?: string }) {
   return (
     <form
       action="/listings"
+      method="get"
       role="search"
       className={cx(
         "group flex h-10 items-center gap-2 rounded-full border border-slate-200 bg-slate-50/80 px-3.5 transition focus-within:border-brand-300 focus-within:bg-white focus-within:ring-4 focus-within:ring-brand-100",
@@ -178,7 +198,7 @@ function NavSearch({ className = "" }: { className?: string }) {
       />
       <input
         type="search"
-        name="q"
+        name="search"
         placeholder="Search the marketplace"
         aria-label="Search listings"
         className="w-full min-w-0 bg-transparent text-sm text-ink outline-none placeholder:text-slate-400"
@@ -193,6 +213,30 @@ export default function Navbar() {
   const { data: session, isPending } = useSession();
   const [scrolled, setScrolled] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [categories, setCategories] = useState<PublicCategory[]>([]);
+  const [categoriesStatus, setCategoriesStatus] = useState<
+    "loading" | "ready" | "error"
+  >("loading");
+  const [categoriesReloadKey, setCategoriesReloadKey] = useState(0);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    getPublicCategories()
+      .then((items) => {
+        if (cancelled) return;
+        setCategories(items);
+        setCategoriesStatus("ready");
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setCategoriesStatus("error");
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [categoriesReloadKey]);
 
   const sessionUser = session?.user as
     | {
@@ -390,25 +434,62 @@ export default function Navbar() {
 
               <div className="invisible absolute left-1/2 top-full z-50 w-[34rem] -translate-x-1/2 pt-4 opacity-0 transition duration-200 group-hover:visible group-hover:opacity-100 group-focus-within:visible group-focus-within:opacity-100">
                 <div className="grid grid-cols-2 gap-1 rounded-3xl border border-slate-100 bg-white p-3 shadow-2xl shadow-brand-950/10 ring-1 ring-black/5">
-                  {CATEGORIES.map((category) => (
-                    <Link
-                      key={category.href}
-                      href={category.href}
-                      className="group/item flex items-center gap-3 rounded-2xl px-3 py-2.5 transition hover:bg-brand-50"
-                    >
-                      <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-brand-50 text-brand-600 transition group-hover/item:bg-brand-600 group-hover/item:text-white">
-                        <category.icon className="size-4" />
-                      </span>
-                      <span className="min-w-0">
-                        <span className="block text-sm font-medium text-ink">
-                          {category.label}
+                  {categoriesStatus === "loading" ? (
+                    Array.from({ length: 6 }, (_, index) => (
+                      <div
+                        key={index}
+                        aria-hidden="true"
+                        className="flex items-center gap-3 rounded-2xl px-3 py-2.5"
+                      >
+                        <span className="size-9 shrink-0 animate-pulse rounded-xl bg-slate-100" />
+                        <span className="min-w-0 flex-1 space-y-1.5">
+                          <span className="block h-3.5 w-24 animate-pulse rounded-full bg-slate-100" />
+                          <span className="block h-2.5 w-32 animate-pulse rounded-full bg-slate-100" />
                         </span>
-                        <span className="block truncate text-[11px] text-slate-400">
-                          {category.blurb}
-                        </span>
-                      </span>
-                    </Link>
-                  ))}
+                      </div>
+                    ))
+                  ) : categoriesStatus === "error" ? (
+                    <div className="col-span-2 flex items-center justify-between gap-3 rounded-2xl bg-rose-50/70 px-3.5 py-3 text-xs text-rose-700">
+                      <span>Couldn&apos;t load categories.</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCategoriesStatus("loading");
+                          setCategoriesReloadKey((value) => value + 1);
+                        }}
+                        className="font-semibold underline underline-offset-2 hover:text-rose-800"
+                      >
+                        Retry
+                      </button>
+                    </div>
+                  ) : categories.length === 0 ? (
+                    <p className="col-span-2 rounded-2xl bg-slate-50 px-3.5 py-3 text-xs text-slate-500">
+                      No categories yet.
+                    </p>
+                  ) : (
+                    categories.map((category) => {
+                      const Icon = resolveCategoryIcon(category.name);
+                      return (
+                        <Link
+                          key={category._id}
+                          href={categoryHref(category)}
+                          className="group/item flex items-center gap-3 rounded-2xl px-3 py-2.5 transition hover:bg-brand-50"
+                        >
+                          <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-brand-50 text-brand-600 transition group-hover/item:bg-brand-600 group-hover/item:text-white">
+                            <Icon className="size-4" />
+                          </span>
+                          <span className="min-w-0">
+                            <span className="block truncate text-sm font-medium text-ink">
+                              {category.name}
+                            </span>
+                            <span className="block truncate text-[11px] text-slate-400">
+                              {categoryBlurb(category)}
+                            </span>
+                          </span>
+                        </Link>
+                      );
+                    })
+                  )}
                   <Link
                     href="/categories"
                     className="col-span-2 mt-1 flex items-center justify-between rounded-2xl bg-slate-50 px-3.5 py-2.5 text-xs font-semibold text-brand-700 transition hover:bg-brand-50"
@@ -666,17 +747,48 @@ export default function Navbar() {
                   Shop by category
                 </p>
                 <div className="mt-3 grid grid-cols-2 gap-2">
-                  {CATEGORIES.map((category) => (
-                    <Link
-                      key={category.href}
-                      href={category.href}
-                      onClick={() => setMobileOpen(false)}
-                      className="flex items-center gap-2 rounded-xl border border-slate-100 bg-slate-50/70 px-3 py-2.5 text-xs font-medium text-slate-600 transition hover:border-brand-100 hover:bg-brand-50 hover:text-brand-700"
-                    >
-                      <category.icon className="size-4 shrink-0 text-brand-600" />
-                      <span className="truncate">{category.label}</span>
-                    </Link>
-                  ))}
+                  {categoriesStatus === "loading" ? (
+                    Array.from({ length: 6 }, (_, index) => (
+                      <span
+                        key={index}
+                        aria-hidden="true"
+                        className="block h-10 animate-pulse rounded-xl bg-slate-100"
+                      />
+                    ))
+                  ) : categoriesStatus === "error" ? (
+                    <div className="col-span-2 flex items-center justify-between gap-2 rounded-xl border border-rose-100 bg-rose-50/60 px-3 py-2.5 text-xs text-rose-700">
+                      <span>Couldn&apos;t load categories.</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCategoriesStatus("loading");
+                          setCategoriesReloadKey((value) => value + 1);
+                        }}
+                        className="font-semibold underline underline-offset-2"
+                      >
+                        Retry
+                      </button>
+                    </div>
+                  ) : categories.length === 0 ? (
+                    <p className="col-span-2 rounded-xl bg-slate-50 px-3 py-2.5 text-xs text-slate-500">
+                      No categories yet.
+                    </p>
+                  ) : (
+                    categories.map((category) => {
+                      const Icon = resolveCategoryIcon(category.name);
+                      return (
+                        <Link
+                          key={category._id}
+                          href={categoryHref(category)}
+                          onClick={() => setMobileOpen(false)}
+                          className="flex items-center gap-2 rounded-xl border border-slate-100 bg-slate-50/70 px-3 py-2.5 text-xs font-medium text-slate-600 transition hover:border-brand-100 hover:bg-brand-50 hover:text-brand-700"
+                        >
+                          <Icon className="size-4 shrink-0 text-brand-600" />
+                          <span className="truncate">{category.name}</span>
+                        </Link>
+                      );
+                    })
+                  )}
                 </div>
               </div>
 
