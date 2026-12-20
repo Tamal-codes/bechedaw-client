@@ -2,6 +2,7 @@ import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { auth } from "@/lib/auth";
 import {
+  getRoleHome,
   normalizeRole,
   normalizeSellerStatus,
   type DashboardRole,
@@ -34,6 +35,11 @@ export async function requireRole(allowedRoles: DashboardRole[]) {
   const role = normalizeRole(user.role);
 
   if (!allowedRoles.includes(role)) {
+    // Banned members should always land on the suspended-account screen shown
+    // by the root dashboard layout, even if they opened another role's route.
+    if (user.isBanned === true) {
+      redirect(getRoleHome(role));
+    }
     redirect("/unauthorized");
   }
 

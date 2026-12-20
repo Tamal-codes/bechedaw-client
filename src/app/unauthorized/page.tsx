@@ -62,39 +62,54 @@ export default async function UnauthorizedPage() {
               403 — Access denied
             </p>
             <h1 className="mt-2 text-balance text-2xl font-semibold leading-tight tracking-[-0.035em] text-ink sm:text-3xl">
-              This dashboard isn&apos;t for your account
+              You don&apos;t have access to this page
             </h1>
             <p className="mt-3 max-w-md text-sm leading-relaxed text-slate-500">
               {user ? (
                 <>
-                  You&apos;re signed in as{" "}
-                  <span className="font-semibold text-ink">{user.name}</span> (
-                  {ROLE_LABEL[user.role]} account). That page is reserved for a
-                  different type of Bechedaw.com account, so we&apos;ve paused
-                  this request to keep everyone&apos;s data safe.
+                  This area is meant for a different type of account. Your
+                  dashboard is still right where you left it — head there to
+                  keep managing your orders, listings and settings.
                 </>
               ) : (
                 <>
-                  That page needs a Bechedaw.com account with a different role.
-                  Log in with the right account, or head back to the homepage
+                  This page is only available to signed-in accounts with the
+                  right role. Log in to continue, or head back to the homepage
                   to keep browsing.
                 </>
               )}
             </p>
           </div>
 
-          <div className="mt-6 rounded-2xl border border-slate-200/80 bg-slate-50/70 p-4 text-xs leading-relaxed text-slate-600 sm:p-5">
+          <div className="mt-6 rounded-2xl border border-slate-200/80 bg-slate-50/70 p-4 sm:p-5">
             {user ? (
-              <>
-                Your {ROLE_LABEL[user.role]} dashboard is right where you left
-                it — your orders, saved items and settings are all there.
-              </>
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <div className="min-w-0">
+                  <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-400">
+                    Signed in as
+                  </p>
+                  <p className="mt-1 truncate text-sm font-semibold text-ink">
+                    {user.name}
+                  </p>
+                  {user.email ? (
+                    <p className="truncate text-xs text-slate-500">
+                      {user.email}
+                    </p>
+                  ) : null}
+                </div>
+                <span className="inline-flex w-fit shrink-0 items-center gap-1.5 rounded-full border border-brand-100 bg-white px-3 py-1.5 text-xs font-semibold text-brand-700 shadow-sm">
+                  Current role
+                  <span className="rounded-full bg-brand-50 px-2 py-0.5 text-[11px] uppercase tracking-wide">
+                    {ROLE_LABEL[user.role]}
+                  </span>
+                </span>
+              </div>
             ) : (
-              <>
-                If you were trying to reach your dashboard, log in first and
-                we&apos;ll take you to the right place based on your account
-                type.
-              </>
+              <p className="text-xs leading-relaxed text-slate-600">
+                You&apos;re not logged in right now. Sign in with the account
+                that has access, and we&apos;ll take you to the right
+                dashboard.
+              </p>
             )}
           </div>
 
@@ -104,7 +119,7 @@ export default async function UnauthorizedPage() {
               className={cn(secondaryButtonClass, "w-full sm:w-auto")}
             >
               <ArrowLeft className="size-4" aria-hidden="true" />
-              Back to homepage
+              Back to home
             </Link>
             {user ? (
               <Link

@@ -29,11 +29,11 @@ const QUICK_LINKS = [
 ];
 
 const SUPPORT_LINKS = [
-  { label: "Become a Seller", href: "/become-a-seller" },
+  { label: "Become a Seller", href: "/register?role=seller" },
   { label: "Help Center", href: "/contact" },
   { label: "Terms & Conditions", href: "/terms" },
   { label: "Privacy Policy", href: "/privacy" },
-  { label: "Refund Policy", href: "/refunds" },
+  { label: "Refund Policy", href: "/terms#orders-and-refunds" },
 ];
 
 const CONTACT_DETAILS = [

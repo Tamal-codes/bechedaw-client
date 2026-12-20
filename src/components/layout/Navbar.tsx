@@ -360,7 +360,7 @@ export default function Navbar() {
           </p>
           <div className="hidden items-center gap-4 sm:flex">
             <Link
-              href="/become-a-seller"
+              href="/register?role=seller"
               className="font-medium text-white/75 transition hover:text-white"
             >
               Sell on Bechedaw
