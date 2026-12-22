@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  CreditCard,
   Package,
   PackageCheck,
   PackageSearch,
@@ -19,11 +20,13 @@ import ErrorState from "@/components/dashboard/ErrorState";
 import ListingThumb from "@/components/dashboard/ListingThumb";
 import PageHeader from "@/components/dashboard/PageHeader";
 import Pagination from "@/components/dashboard/Pagination";
+import PaymentsLedger from "@/components/dashboard/PaymentsLedger";
 import SearchFilterBar, {
   type SearchFilterSelect,
 } from "@/components/dashboard/SearchFilterBar";
 import StatusBadge from "@/components/dashboard/StatusBadge";
 import {
+  panelClass,
   secondaryButtonClass,
   subtleButtonClass,
 } from "@/components/dashboard/styles";
@@ -162,6 +165,7 @@ const SALES_COLUMNS: DataTableColumn<Order>[] = [
 ];
 
 export default function SellerSalesView() {
+  const [tab, setTab] = useState<"sales" | "payments">("sales");
   const [searchInput, setSearchInput] = useState("");
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState<StatusFilter>("all");
@@ -352,7 +356,56 @@ export default function SellerSalesView() {
         }
       />
 
-      {errorMessage ? (
+      <div
+        role="tablist"
+        aria-label="Sales and payments"
+        className={cn(
+          panelClass,
+          "inline-flex w-full gap-1 p-1.5 sm:w-auto",
+        )}
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === "sales"}
+          onClick={() => setTab("sales")}
+          className={cn(
+            "inline-flex h-10 flex-1 items-center justify-center gap-2 rounded-full px-4 text-xs font-semibold transition focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-brand-100 sm:flex-none",
+            tab === "sales"
+              ? "bg-brand-600 text-white shadow-md shadow-brand-600/20"
+              : "text-slate-600 hover:bg-slate-50 hover:text-ink",
+          )}
+        >
+          <Package className="size-3.5" aria-hidden="true" />
+          Sales
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === "payments"}
+          onClick={() => setTab("payments")}
+          className={cn(
+            "inline-flex h-10 flex-1 items-center justify-center gap-2 rounded-full px-4 text-xs font-semibold transition focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-brand-100 sm:flex-none",
+            tab === "payments"
+              ? "bg-brand-600 text-white shadow-md shadow-brand-600/20"
+              : "text-slate-600 hover:bg-slate-50 hover:text-ink",
+          )}
+        >
+          <CreditCard className="size-3.5" aria-hidden="true" />
+          Payments
+        </button>
+      </div>
+
+      {tab === "payments" ? (
+        <PaymentsLedger
+          scope="sales"
+          reloadSignal={reloadKey}
+          title="Payment history"
+          description="Payments received from buyers for your sales, including pending, paid, failed and refunded charges."
+          emptyTitle="No payments yet"
+          emptyDescription="When a buyer pays for one of your listings, the transaction will appear here."
+        />
+      ) : errorMessage ? (
         <ErrorState
           title="We couldn't load your sales"
           message={errorMessage}

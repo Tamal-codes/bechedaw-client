@@ -112,6 +112,7 @@ export type UserDashboardStats = {
   totalSpent: number;
   wishlistCount: number;
   recentOrders: Order[];
+  recentReviews: UserReview[];
   monthlySpending: MonthlySpending[];
 };
 
@@ -130,11 +131,18 @@ export type PaginatedOrders = {
 };
 
 export type WishlistItem = ListingSummary & {
+  _id?: string;
+  description?: string;
+  images?: string[];
+  views?: number;
+  createdAt?: string;
+  categoryName?: string;
   savedAt?: string;
 };
 
 export type UserProfile = {
   id?: string;
+  _id?: string;
   name: string;
   email: string;
   image?: string | null;
@@ -142,6 +150,8 @@ export type UserProfile = {
   address?: string;
   role?: string;
   sellerStatus?: string | null;
+  businessName?: string;
+  businessDescription?: string;
   createdAt?: string;
 };
 
@@ -150,6 +160,8 @@ export type UpdateProfileInput = {
   image?: string;
   phone?: string;
   address?: string;
+  businessName?: string;
+  businessDescription?: string;
 };
 
 export type SellerApplicationStatus = "pending" | "approved" | "rejected";

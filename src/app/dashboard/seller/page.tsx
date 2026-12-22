@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import SampleOverview from "@/components/dashboard/SampleOverview";
+import SellerOverviewView from "@/components/dashboard/seller/SellerOverviewView";
 
 export const instant = false;
 
@@ -8,5 +8,5 @@ export const metadata: Metadata = {
 };
 
 export default function SellerOverviewPage() {
-  return <SampleOverview role="seller" />;
+  return <SellerOverviewView />;
 }

@@ -16,15 +16,17 @@ import ConfirmDialog from "@/components/dashboard/ConfirmDialog";
 import DataTable, {
   type DataTableColumn,
 } from "@/components/dashboard/DataTable";
-import DemoDataNotice from "@/components/dashboard/DemoDataNotice";
 import EmptyState from "@/components/dashboard/EmptyState";
 import ErrorState from "@/components/dashboard/ErrorState";
 import ListingThumb from "@/components/dashboard/ListingThumb";
 import PageHeader from "@/components/dashboard/PageHeader";
 import Pagination from "@/components/dashboard/Pagination";
-import SearchFilterBar from "@/components/dashboard/SearchFilterBar";
+import SearchFilterBar, {
+  type SearchFilterSelect,
+} from "@/components/dashboard/SearchFilterBar";
 import SideDrawer from "@/components/dashboard/SideDrawer";
 import StatusBadge from "@/components/dashboard/StatusBadge";
+import { Skeleton } from "@/components/dashboard/TableSkeleton";
 import UserAvatar from "@/components/dashboard/UserAvatar";
 import {
   panelClass,
@@ -37,17 +39,20 @@ import {
 } from "@/components/dashboard/admin/AdminBadges";
 import {
   banAdminUser,
+  getAdminUserDetail,
   getAdminUsers,
   promoteAdminUser,
   unbanAdminUser,
 } from "@/lib/services/admin";
 import { cn, formatBDT, formatDate, shortOrderId } from "@/lib/format";
 import type {
+  AdminRole,
   AdminUser,
+  AdminUserDetail,
   PaginatedAdminUsers,
 } from "@/lib/types/admin";
 
-const PAGE_SIZE = 8;
+const PAGE_SIZE = 10;
 const SEARCH_DEBOUNCE_MS = 350;
 
 type UserActionType = "ban" | "unban" | "promote";
@@ -60,8 +65,18 @@ type UserAction = {
 type UsersResult = {
   key: string;
   data: PaginatedAdminUsers;
-  isMock: boolean;
 };
+
+type DetailResult = {
+  key: string;
+  data: AdminUserDetail;
+};
+
+const ROLE_OPTIONS: Array<{ label: string; value: AdminRole | "all" }> = [
+  { label: "All roles", value: "all" },
+  { label: "Buyers", value: "user" },
+  { label: "Sellers", value: "seller" },
+];
 
 function DetailRow({ label, value }: { label: string; value: ReactNode }) {
   return (
@@ -74,7 +89,9 @@ function DetailRow({ label, value }: { label: string; value: ReactNode }) {
   );
 }
 
-function UserDetails({ user }: { user: AdminUser }) {
+function UserDetails({ detail }: { detail: AdminUserDetail }) {
+  const { user, orders } = detail;
+
   return (
     <div className="space-y-6">
       <div className="flex items-start gap-4">
@@ -100,46 +117,47 @@ function UserDetails({ user }: { user: AdminUser }) {
         <DetailRow label="Joined" value={formatDate(user.joinedAt)} />
         <DetailRow
           label="Orders"
-          value={(user.orderCount ?? 0).toLocaleString("en-US")}
+          value={orders.length.toLocaleString("en-US")}
         />
-        <DetailRow label="Phone" value={user.phone ?? "Not provided"} />
+        <DetailRow label="Phone" value={user.phone || "Not provided"} />
         <DetailRow
-          label="Lifetime spend"
-          value={formatBDT(user.totalSpent ?? 0)}
+          label="User ID"
+          value={
+            <span className="break-all font-mono text-xs">{user.id}</span>
+          }
         />
         <div className="col-span-2">
           <DetailRow
             label="Address"
-            value={user.address ?? "No address on file"}
+            value={user.address || "No address on file"}
           />
         </div>
       </dl>
 
       <div>
         <div className="flex items-center justify-between gap-3">
-          <h4 className="text-sm font-semibold text-ink">Recent orders</h4>
+          <h4 className="text-sm font-semibold text-ink">Orders</h4>
           <span className="text-[11px] text-slate-400">
-            {(user.orderCount ?? 0).toLocaleString("en-US")} total
+            {orders.length.toLocaleString("en-US")} total
           </span>
         </div>
 
-        {user.orders && user.orders.length > 0 ? (
+        {orders.length > 0 ? (
           <ul className="mt-3 divide-y divide-slate-100">
-            {user.orders.map((order) => (
+            {orders.map((order) => (
               <li key={order.id} className="py-3 first:pt-1 last:pb-0">
                 <div className="flex items-start gap-3">
                   <ListingThumb
-                    image={order.listing.image}
-                    title={order.listing.title}
+                    image={order.listingImage}
+                    title={order.listingTitle}
                     className="size-11 rounded-xl"
                   />
                   <div className="min-w-0 flex-1">
                     <p className="line-clamp-1 text-sm font-semibold text-ink">
-                      {order.listing.title}
+                      {order.listingTitle}
                     </p>
                     <p className="mt-0.5 text-[11px] text-slate-400">
-                      {shortOrderId(order.id, order.orderNumber)} ·{" "}
-                      {formatDate(order.createdAt)}
+                      {shortOrderId(order.id)} · {formatDate(order.createdAt)}
                     </p>
                     <div className="mt-2 flex flex-wrap items-center gap-2">
                       <span className="text-xs font-semibold text-ink">
@@ -149,7 +167,7 @@ function UserDetails({ user }: { user: AdminUser }) {
                         status={order.paymentStatus}
                         kind="payment"
                       />
-                      <StatusBadge status={order.orderStatus} kind="order" />
+                      <StatusBadge status={order.status} kind="order" />
                     </div>
                   </div>
                 </div>
@@ -170,13 +188,59 @@ function UserDetails({ user }: { user: AdminUser }) {
   );
 }
 
+function DetailsSkeleton() {
+  return (
+    <div className="space-y-6" role="status" aria-label="Loading user details">
+      <div className="flex items-start gap-4">
+        <Skeleton className="size-20 shrink-0 rounded-full" />
+        <div className="min-w-0 flex-1 space-y-2 pt-1">
+          <Skeleton className="h-5 w-40 rounded-lg" />
+          <Skeleton className="h-3 w-52" />
+          <div className="flex gap-2 pt-1">
+            <Skeleton className="h-5 w-16" />
+            <Skeleton className="h-5 w-16" />
+          </div>
+        </div>
+      </div>
+      <div className="grid grid-cols-2 gap-4 rounded-2xl border border-slate-200/80 bg-slate-50/60 p-4">
+        {Array.from({ length: 4 }, (_, index) => (
+          <div key={index} className="space-y-2">
+            <Skeleton className="h-2.5 w-14" />
+            <Skeleton className="h-3.5 w-24" />
+          </div>
+        ))}
+      </div>
+      <div className="space-y-3">
+        <Skeleton className="h-4 w-24" />
+        {Array.from({ length: 3 }, (_, index) => (
+          <div key={index} className="flex items-center gap-3">
+            <Skeleton className="size-11 shrink-0 rounded-xl" />
+            <div className="flex-1 space-y-2">
+              <Skeleton className="h-3.5 w-3/4" />
+              <Skeleton className="h-3 w-1/2" />
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 export default function AdminUsersView() {
   const [searchInput, setSearchInput] = useState("");
   const [search, setSearch] = useState("");
+  const [role, setRole] = useState<AdminRole | "all">("all");
+  const [bannedOnly, setBannedOnly] = useState(false);
   const [page, setPage] = useState(1);
   const [reloadKey, setReloadKey] = useState(0);
 
   const [selectedUser, setSelectedUser] = useState<AdminUser | null>(null);
+  const [detailResult, setDetailResult] = useState<DetailResult | null>(null);
+  const [detailError, setDetailError] = useState<{
+    key: string;
+    message: string;
+  } | null>(null);
+  const [detailReloadKey, setDetailReloadKey] = useState(0);
   const [pendingAction, setPendingAction] = useState<UserAction | null>(null);
 
   const [result, setResult] = useState<UsersResult | null>(null);
@@ -193,18 +257,23 @@ export default function AdminUsersView() {
     return () => window.clearTimeout(timer);
   }, [searchInput]);
 
-  const requestKey = `${page}|${search}|${reloadKey}`;
+  const requestKey = `${page}|${search}|${role}|${bannedOnly}|${reloadKey}`;
 
   useEffect(() => {
     let cancelled = false;
 
-    getAdminUsers({ search, page, limit: PAGE_SIZE })
+    getAdminUsers({
+      search,
+      role,
+      banned: bannedOnly,
+      page,
+      limit: PAGE_SIZE,
+    })
       .then((response) => {
         if (cancelled) return;
         setResult({
           key: requestKey,
           data: response.data,
-          isMock: response.isMock,
         });
         setError(null);
       })
@@ -222,7 +291,39 @@ export default function AdminUsersView() {
     return () => {
       cancelled = true;
     };
-  }, [requestKey, search, page]);
+  }, [requestKey, search, role, bannedOnly, page]);
+
+  const selectedUserId = selectedUser?.id ?? null;
+  const detailKey = selectedUserId
+    ? `${selectedUserId}|${detailReloadKey}`
+    : null;
+
+  useEffect(() => {
+    if (!selectedUserId) return;
+    let cancelled = false;
+    const key = `${selectedUserId}|${detailReloadKey}`;
+
+    getAdminUserDetail(selectedUserId)
+      .then((response) => {
+        if (cancelled) return;
+        setDetailResult({ key, data: response.data });
+        setDetailError(null);
+      })
+      .catch((caught: unknown) => {
+        if (cancelled) return;
+        setDetailError({
+          key,
+          message:
+            caught instanceof Error && caught.message
+              ? caught.message
+              : "We couldn't load this user's details. Please try again.",
+        });
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedUserId, detailReloadKey]);
 
   const loading = result?.key !== requestKey && error?.key !== requestKey;
   const current = result?.key === requestKey ? result : null;
@@ -233,11 +334,23 @@ export default function AdminUsersView() {
   const totalPages =
     pagination?.totalPages ??
     Math.max(1, Math.ceil((pagination?.total ?? 0) / PAGE_SIZE));
-  const hasSearch = Boolean(search);
+  const hasActiveFilters = Boolean(search) || role !== "all" || bannedOnly;
+
+  const detailLoading =
+    Boolean(detailKey) &&
+    detailResult?.key !== detailKey &&
+    detailError?.key !== detailKey;
+  const detailCurrent =
+    detailKey && detailResult?.key === detailKey ? detailResult.data : null;
+  const detailErrorMessage =
+    detailKey && detailError?.key === detailKey ? detailError.message : null;
+  const drawerUser = detailCurrent?.user ?? selectedUser;
 
   function clearFilters() {
     setSearchInput("");
     setSearch("");
+    setRole("all");
+    setBannedOnly(false);
     setPage(1);
   }
 
@@ -249,6 +362,33 @@ export default function AdminUsersView() {
     setError(null);
     refresh();
   }
+
+  function openUser(user: AdminUser) {
+    setSelectedUser(user);
+    setDetailError(null);
+  }
+
+  function closeDrawer() {
+    setSelectedUser(null);
+    setDetailError(null);
+  }
+
+  function retryDetail() {
+    setDetailError(null);
+    setDetailReloadKey((value) => value + 1);
+  }
+
+  const roleFilter: SearchFilterSelect = {
+    id: "admin-user-role",
+    label: "Filter users by role",
+    value: role,
+    onChange: (value) => {
+      setRole(value as AdminRole | "all");
+      setPage(1);
+    },
+    options: ROLE_OPTIONS,
+    className: "lg:w-40",
+  };
 
   const columns: DataTableColumn<AdminUser>[] = [
     {
@@ -285,22 +425,22 @@ export default function AdminUsersView() {
       cell: (user) => <AccountStatusBadge banned={user.isBanned} />,
     },
     {
+      key: "phone",
+      header: "Phone",
+      mobileLabel: "Phone",
+      cell: (user) => (
+        <span className="whitespace-nowrap text-xs text-slate-500">
+          {user.phone || "—"}
+        </span>
+      ),
+    },
+    {
       key: "joined",
       header: "Joined",
       mobile: "hidden",
       cell: (user) => (
         <span className="whitespace-nowrap text-xs text-slate-500">
           {formatDate(user.joinedAt)}
-        </span>
-      ),
-    },
-    {
-      key: "orders",
-      header: "Orders",
-      mobileLabel: "Orders",
-      cell: (user) => (
-        <span className="text-sm font-semibold text-ink">
-          {(user.orderCount ?? 0).toLocaleString("en-US")}
         </span>
       ),
     },
@@ -314,36 +454,34 @@ export default function AdminUsersView() {
         <div className="flex flex-wrap gap-2 lg:justify-end">
           <button
             type="button"
-            onClick={() => setSelectedUser(user)}
+            onClick={() => openUser(user)}
             className={cn(subtleButtonClass, "w-full lg:w-auto")}
           >
             <Eye className="size-3.5" aria-hidden="true" />
             View details
           </button>
 
-          {user.role !== "admin" ? (
-            user.isBanned ? (
-              <button
-                type="button"
-                onClick={() => setPendingAction({ type: "unban", user })}
-                className={cn(subtleButtonClass, "w-full lg:w-auto")}
-              >
-                <ShieldCheck className="size-3.5" aria-hidden="true" />
-                Unban
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={() => setPendingAction({ type: "ban", user })}
-                className={cn(subtleButtonClass, "w-full lg:w-auto")}
-              >
-                <Ban className="size-3.5" aria-hidden="true" />
-                Ban
-              </button>
-            )
-          ) : null}
+          {user.isBanned ? (
+            <button
+              type="button"
+              onClick={() => setPendingAction({ type: "unban", user })}
+              className={cn(subtleButtonClass, "w-full lg:w-auto")}
+            >
+              <ShieldCheck className="size-3.5" aria-hidden="true" />
+              Unban
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setPendingAction({ type: "ban", user })}
+              className={cn(subtleButtonClass, "w-full lg:w-auto")}
+            >
+              <Ban className="size-3.5" aria-hidden="true" />
+              Ban
+            </button>
+          )}
 
-          {user.role === "user" && !user.isBanned ? (
+          {user.role === "user" ? (
             <button
               type="button"
               onClick={() => setPendingAction({ type: "promote", user })}
@@ -386,17 +524,19 @@ export default function AdminUsersView() {
     const { type, user } = pendingAction;
 
     if (type === "ban") {
-      await banAdminUser(user.id);
-      toast.success(`${user.name} has been banned.`);
+      const response = await banAdminUser(user.id);
+      toast.success(response.message || `${user.name} has been banned.`);
     } else if (type === "unban") {
-      await unbanAdminUser(user.id);
-      toast.success(`${user.name} can sign in again.`);
+      const response = await unbanAdminUser(user.id);
+      toast.success(response.message || `${user.name} can sign in again.`);
     } else {
-      await promoteAdminUser(user.id);
-      toast.success(`${user.name} is now a seller.`);
+      const response = await promoteAdminUser(user.id);
+      toast.success(response.message || `${user.name} is now a seller.`);
     }
 
-    if (selectedUser?.id === user.id) setSelectedUser(null);
+    if (selectedUser?.id === user.id) {
+      setDetailReloadKey((value) => value + 1);
+    }
     refresh();
   }
 
@@ -430,27 +570,43 @@ export default function AdminUsersView() {
         />
       ) : (
         <>
-          <DemoDataNotice
-            show={Boolean(current?.isMock)}
-            message="Preview data — the admin users API isn't connected yet, so this list uses sample accounts from src/lib/mock. Search, pagination and account actions work on the sample set."
-          />
-
           <SearchFilterBar
             searchValue={searchInput}
             onSearchChange={setSearchInput}
             searchLabel="Search users"
             searchPlaceholder="Search by name or email…"
+            filters={[roleFilter]}
             actions={
-              hasSearch ? (
+              <>
                 <button
                   type="button"
-                  onClick={clearFilters}
-                  className={cn(subtleButtonClass, "h-11 px-4")}
+                  role="switch"
+                  aria-checked={bannedOnly}
+                  onClick={() => {
+                    setBannedOnly((value) => !value);
+                    setPage(1);
+                  }}
+                  className={cn(
+                    "inline-flex h-11 items-center gap-2 rounded-xl border px-3.5 text-xs font-semibold transition focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-brand-100",
+                    bannedOnly
+                      ? "border-rose-200 bg-rose-50 text-rose-700"
+                      : "border-slate-200 bg-slate-50/70 text-slate-600 hover:bg-slate-100",
+                  )}
                 >
-                  <X className="size-3.5" aria-hidden="true" />
-                  Clear search
+                  <Ban className="size-3.5" aria-hidden="true" />
+                  Banned only
                 </button>
-              ) : undefined
+                {hasActiveFilters ? (
+                  <button
+                    type="button"
+                    onClick={clearFilters}
+                    className={cn(subtleButtonClass, "h-11 px-4")}
+                  >
+                    <X className="size-3.5" aria-hidden="true" />
+                    Clear
+                  </button>
+                ) : null}
+              </>
             }
           />
 
@@ -461,11 +617,15 @@ export default function AdminUsersView() {
             loading={loading}
             skeletonRows={PAGE_SIZE}
             emptyState={
-              hasSearch ? (
+              hasActiveFilters ? (
                 <EmptyState
                   icon={Users}
-                  title="No users match your search"
-                  description={`We couldn't find any accounts matching “${search}”. Try a different name or email address.`}
+                  title="No users match your filters"
+                  description={
+                    search
+                      ? `We couldn't find any accounts matching “${search}”. Try a different name, email or filter.`
+                      : "There are no users matching the selected role and account status right now."
+                  }
                   action={
                     <button
                       type="button"
@@ -473,7 +633,7 @@ export default function AdminUsersView() {
                       className={secondaryButtonClass}
                     >
                       <X className="size-4" aria-hidden="true" />
-                      Clear search
+                      Clear filters
                     </button>
                   }
                 />
@@ -517,20 +677,69 @@ export default function AdminUsersView() {
 
       <SideDrawer
         open={Boolean(selectedUser)}
-        onClose={() => setSelectedUser(null)}
-        title={selectedUser?.name ?? "User details"}
-        description={selectedUser?.email}
+        onClose={closeDrawer}
+        title={drawerUser?.name ?? "User details"}
+        description={drawerUser?.email}
         footer={
-          <button
-            type="button"
-            onClick={() => setSelectedUser(null)}
-            className={cn(secondaryButtonClass, "w-full sm:w-auto")}
-          >
-            Close
-          </button>
+          <>
+            <button
+              type="button"
+              onClick={closeDrawer}
+              className={cn(secondaryButtonClass, "w-full sm:w-auto")}
+            >
+              Close
+            </button>
+            {drawerUser ? (
+              drawerUser.isBanned ? (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setPendingAction({ type: "unban", user: drawerUser })
+                  }
+                  className={cn(secondaryButtonClass, "w-full sm:w-auto")}
+                >
+                  <ShieldCheck className="size-4" aria-hidden="true" />
+                  Unban
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setPendingAction({ type: "ban", user: drawerUser })
+                  }
+                  className={cn(secondaryButtonClass, "w-full sm:w-auto")}
+                >
+                  <Ban className="size-4" aria-hidden="true" />
+                  Ban
+                </button>
+              )
+            ) : null}
+            {drawerUser?.role === "user" ? (
+              <button
+                type="button"
+                onClick={() =>
+                  setPendingAction({ type: "promote", user: drawerUser })
+                }
+                className={cn(secondaryButtonClass, "w-full sm:w-auto")}
+              >
+                <UserRound className="size-4" aria-hidden="true" />
+                Promote to seller
+              </button>
+            ) : null}
+          </>
         }
       >
-        {selectedUser ? <UserDetails user={selectedUser} /> : null}
+        {detailLoading ? (
+          <DetailsSkeleton />
+        ) : detailErrorMessage ? (
+          <ErrorState
+            title="We couldn't load this user"
+            message={detailErrorMessage}
+            onRetry={retryDetail}
+          />
+        ) : detailCurrent ? (
+          <UserDetails detail={detailCurrent} />
+        ) : null}
       </SideDrawer>
 
       <ConfirmDialog

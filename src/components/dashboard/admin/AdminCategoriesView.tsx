@@ -1,21 +1,19 @@
 "use client";
 
 import {
-  AlertTriangle,
+  LoaderCircle,
   Pencil,
   Plus,
   RefreshCw,
   Tags,
   Trash2,
 } from "lucide-react";
-import Link from "next/link";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import ConfirmDialog from "@/components/dashboard/ConfirmDialog";
 import DataTable, {
   type DataTableColumn,
 } from "@/components/dashboard/DataTable";
-import DemoDataNotice from "@/components/dashboard/DemoDataNotice";
 import EmptyState from "@/components/dashboard/EmptyState";
 import ErrorState from "@/components/dashboard/ErrorState";
 import { TextAreaField, TextField } from "@/components/dashboard/FormField";
@@ -29,7 +27,6 @@ import {
   secondaryButtonClass,
   subtleButtonClass,
 } from "@/components/dashboard/styles";
-import { CategoryStatusBadge } from "@/components/dashboard/admin/AdminBadges";
 import {
   createAdminCategory,
   deleteAdminCategory,
@@ -54,7 +51,6 @@ type CategoryFormErrors = {
 type CategoriesResult = {
   key: string;
   data: AdminCategory[];
-  isMock: boolean;
 };
 
 const EMPTY_FORM: CategoryForm = {
@@ -63,6 +59,9 @@ const EMPTY_FORM: CategoryForm = {
   image: "",
   isActive: true,
 };
+
+const DELETE_BLOCKED_TOOLTIP =
+  "This category has listings assigned to it and can't be deleted. Deactivate it instead.";
 
 export default function AdminCategoriesView() {
   const [reloadKey, setReloadKey] = useState(0);
@@ -77,11 +76,9 @@ export default function AdminCategoriesView() {
   const [formErrors, setFormErrors] = useState<CategoryFormErrors>({});
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [togglingId, setTogglingId] = useState<string | null>(null);
 
   const [deleteTarget, setDeleteTarget] = useState<AdminCategory | null>(null);
-  const [blockedCategory, setBlockedCategory] = useState<AdminCategory | null>(
-    null,
-  );
 
   const requestKey = `admin-categories-${reloadKey}`;
   const loading = result?.key !== requestKey && error?.key !== requestKey;
@@ -97,7 +94,6 @@ export default function AdminCategoriesView() {
         setResult({
           key: requestKey,
           data: response.data,
-          isMock: response.isMock,
         });
         setError(null);
       })
@@ -154,37 +150,50 @@ export default function AdminCategoriesView() {
     setFormErrors({});
   }
 
-  async function handleSave() {
+  function validateForm(): CategoryFormErrors {
+    const nextErrors: CategoryFormErrors = {};
     const name = form.name.trim();
     const description = form.description.trim();
-    const nextErrors: CategoryFormErrors = {};
 
-    if (!name) nextErrors.name = "Give the category a clear name.";
-    if (!description) {
-      nextErrors.description =
-        "Add a short description so buyers know what belongs here.";
+    if (name.length < 2 || name.length > 40) {
+      nextErrors.name = "Name must be between 2 and 40 characters.";
+    }
+    if (description.length > 200) {
+      nextErrors.description = "Description must be 200 characters or fewer.";
     }
 
+    return nextErrors;
+  }
+
+  async function handleSave() {
+    const nextErrors = validateForm();
     if (Object.keys(nextErrors).length > 0) {
       setFormErrors(nextErrors);
       return;
     }
 
+    const name = form.name.trim();
+    const description = form.description.trim();
+    const image = form.image.trim() || null;
+
     setSaving(true);
     try {
-      const payload = {
-        name,
-        description,
-        image: form.image.trim() || null,
-        isActive: form.isActive,
-      };
-
       if (editing) {
-        await updateAdminCategory(editing.id, payload);
-        toast.success(`“${name}” has been updated.`);
+        const response = await updateAdminCategory(editing.id, {
+          name,
+          description,
+          image,
+          isActive: form.isActive,
+        });
+        toast.success(response.message || `“${name}” has been updated.`);
       } else {
-        await createAdminCategory(payload);
-        toast.success(`“${name}” has been created.`);
+        const response = await createAdminCategory({
+          name,
+          description,
+          image,
+          isActive: form.isActive,
+        });
+        toast.success(response.message || `“${name}” has been created.`);
       }
 
       setFormOpen(false);
@@ -202,19 +211,49 @@ export default function AdminCategoriesView() {
     }
   }
 
-  function requestDelete(category: AdminCategory) {
-    if (category.listingCount > 0) {
-      setBlockedCategory(category);
-      return;
+  async function toggleActive(category: AdminCategory) {
+    if (togglingId) return;
+    const nextActive = !category.isActive;
+    setTogglingId(category.id);
+    try {
+      const response = await updateAdminCategory(category.id, {
+        isActive: nextActive,
+      });
+      toast.success(
+        response.message ||
+          `“${category.name}” is now ${nextActive ? "active" : "inactive"}.`,
+      );
+      refresh();
+    } catch (caught) {
+      toast.error(
+        caught instanceof Error && caught.message
+          ? caught.message
+          : "We couldn't update that category. Please try again.",
+      );
+    } finally {
+      setTogglingId(null);
     }
-    setDeleteTarget(category);
   }
 
   async function runDelete() {
     if (!deleteTarget) return;
-    await deleteAdminCategory(deleteTarget.id);
-    toast.success(`“${deleteTarget.name}” has been deleted.`);
-    refresh();
+    try {
+      const response = await deleteAdminCategory(deleteTarget.id);
+      toast.success(
+        response.message || `“${deleteTarget.name}” has been deleted.`,
+      );
+      setDeleteTarget(null);
+      refresh();
+    } catch (caught) {
+      const message =
+        caught instanceof Error && caught.message
+          ? caught.message
+          : "We couldn't delete that category.";
+      toast.error(
+        `${message} You can deactivate this category instead to hide it from the marketplace.`,
+      );
+      setDeleteTarget(null);
+    }
   }
 
   const columns: DataTableColumn<AdminCategory>[] = [
@@ -255,11 +294,45 @@ export default function AdminCategoriesView() {
     },
     {
       key: "status",
-      header: "Status",
-      mobileLabel: "Status",
-      cell: (category) => (
-        <CategoryStatusBadge active={category.isActive} />
-      ),
+      header: "Active",
+      mobileLabel: "Active",
+      cell: (category) => {
+        const busy = togglingId === category.id;
+        return (
+          <div className="flex items-center gap-2.5">
+            <button
+              type="button"
+              role="switch"
+              aria-checked={category.isActive}
+              aria-label={`${category.isActive ? "Deactivate" : "Activate"} ${category.name}`}
+              disabled={busy || togglingId !== null}
+              onClick={() => toggleActive(category)}
+              className={cn(
+                "relative h-6 w-11 shrink-0 rounded-full transition focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-brand-100 disabled:cursor-not-allowed disabled:opacity-60",
+                category.isActive ? "bg-brand-600" : "bg-slate-300",
+              )}
+            >
+              {busy ? (
+                <LoaderCircle
+                  className="absolute left-1/2 top-1/2 size-3.5 -translate-x-1/2 -translate-y-1/2 animate-spin text-white"
+                  aria-hidden="true"
+                />
+              ) : (
+                <span
+                  aria-hidden="true"
+                  className={cn(
+                    "absolute top-0.5 size-5 rounded-full bg-white shadow transition",
+                    category.isActive ? "left-5" : "left-0.5",
+                  )}
+                />
+              )}
+            </button>
+            <span className="text-xs font-medium text-slate-600">
+              {category.isActive ? "Active" : "Inactive"}
+            </span>
+          </div>
+        );
+      },
     },
     {
       key: "created",
@@ -277,26 +350,36 @@ export default function AdminCategoriesView() {
       mobile: "full",
       className: "text-right",
       headerClassName: "text-right",
-      cell: (category) => (
-        <div className="flex flex-wrap gap-2 lg:justify-end">
-          <button
-            type="button"
-            onClick={() => openEdit(category)}
-            className={cn(subtleButtonClass, "w-full lg:w-auto")}
-          >
-            <Pencil className="size-3.5" aria-hidden="true" />
-            Edit
-          </button>
-          <button
-            type="button"
-            onClick={() => requestDelete(category)}
-            className={cn(subtleButtonClass, "w-full lg:w-auto")}
-          >
-            <Trash2 className="size-3.5" aria-hidden="true" />
-            Delete
-          </button>
-        </div>
-      ),
+      cell: (category) => {
+        const deleteBlocked = category.listingCount > 0;
+        return (
+          <div className="flex flex-wrap gap-2 lg:justify-end">
+            <button
+              type="button"
+              onClick={() => openEdit(category)}
+              className={cn(subtleButtonClass, "w-full lg:w-auto")}
+            >
+              <Pencil className="size-3.5" aria-hidden="true" />
+              Edit
+            </button>
+            <span
+              className="inline-flex w-full lg:w-auto"
+              title={deleteBlocked ? DELETE_BLOCKED_TOOLTIP : undefined}
+            >
+              <button
+                type="button"
+                onClick={() => setDeleteTarget(category)}
+                disabled={deleteBlocked}
+                title={deleteBlocked ? DELETE_BLOCKED_TOOLTIP : undefined}
+                className={cn(subtleButtonClass, "w-full lg:w-auto")}
+              >
+                <Trash2 className="size-3.5" aria-hidden="true" />
+                Delete
+              </button>
+            </span>
+          </div>
+        );
+      },
     },
   ];
 
@@ -340,11 +423,6 @@ export default function AdminCategoriesView() {
         />
       ) : (
         <>
-          <DemoDataNotice
-            show={Boolean(current?.isMock)}
-            message="Preview data — the admin categories API isn't connected yet, so this list uses sample categories from src/lib/mock. Create, edit and delete actions work on the sample set."
-          />
-
           <DataTable<AdminCategory>
             columns={columns}
             rows={categories}
@@ -389,8 +467,9 @@ export default function AdminCategoriesView() {
               "px-4 py-3 text-[11px] leading-relaxed text-slate-400 sm:px-5",
             )}
           >
-            Categories with listings can&apos;t be deleted. Reassign those
-            listings to another category first, or edit the category instead.
+            Categories with listings can&apos;t be deleted. Deactivate them
+            instead to hide them from the marketplace, or reassign their listings
+            before deleting.
           </p>
         </>
       )}
@@ -436,6 +515,7 @@ export default function AdminCategoriesView() {
             id="category-name"
             label="Name"
             required
+            maxLength={40}
             value={form.name}
             onChange={(event) => {
               setForm((value) => ({ ...value, name: event.target.value }));
@@ -444,14 +524,15 @@ export default function AdminCategoriesView() {
               }
             }}
             error={formErrors.name}
+            hint="Between 2 and 40 characters."
             placeholder="For example: Musical Instruments"
           />
 
           <TextAreaField
             id="category-description"
             label="Description"
-            required
             rows={3}
+            maxLength={200}
             value={form.description}
             onChange={(event) => {
               setForm((value) => ({
@@ -467,7 +548,7 @@ export default function AdminCategoriesView() {
             }}
             error={formErrors.description}
             placeholder="A short line explaining what buyers will find in this category."
-            hint="Keep it concise — this appears under the category name."
+            hint="Keep it concise — up to 200 characters. This appears under the category name."
           />
 
           <ImageUploadField
@@ -527,55 +608,6 @@ export default function AdminCategoriesView() {
         variant="danger"
         onConfirm={runDelete}
       />
-
-      <Modal
-        open={Boolean(blockedCategory)}
-        onClose={() => setBlockedCategory(null)}
-        title="Can't delete this category"
-        description="Categories with listings must be cleared before they can be removed."
-        footer={
-          <>
-            <Link
-              href="/dashboard/admin/listings"
-              className={cn(secondaryButtonClass, "w-full sm:w-auto")}
-            >
-              Manage listings
-            </Link>
-            <button
-              type="button"
-              onClick={() => setBlockedCategory(null)}
-              className={cn(primaryButtonClass, "w-full sm:w-auto")}
-            >
-              Got it
-            </button>
-          </>
-        }
-      >
-        <div className="flex items-start gap-3.5">
-          <span className="grid size-11 shrink-0 place-items-center rounded-2xl bg-amber-50 text-amber-600 ring-1 ring-inset ring-amber-100">
-            <AlertTriangle className="size-5" aria-hidden="true" />
-          </span>
-          <div className="min-w-0 text-sm leading-relaxed text-slate-600">
-            <p>
-              <span className="font-semibold text-ink">
-                “{blockedCategory?.name}”
-              </span>{" "}
-              currently has{" "}
-              <span className="font-semibold text-ink">
-                {blockedCategory?.listingCount ?? 0}
-              </span>{" "}
-              {(blockedCategory?.listingCount ?? 0) === 1
-                ? "listing"
-                : "listings"}
-              .
-            </p>
-            <p className="mt-2">
-              Reassign those listings to another category or remove them first,
-              then come back to delete this category.
-            </p>
-          </div>
-        </div>
-      </Modal>
     </div>
   );
 }

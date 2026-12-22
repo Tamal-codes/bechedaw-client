@@ -10,6 +10,7 @@ import Link from "next/link";
 import { useState, type ReactNode } from "react";
 import StatusBadge from "@/components/dashboard/StatusBadge";
 import { primaryButtonClass } from "@/components/dashboard/styles";
+import WishlistHeartButton from "@/components/listings/WishlistHeartButton";
 import { cn } from "@/lib/format";
 
 /**
@@ -39,6 +40,8 @@ type ListingCardProps = {
   /** Optional overlay control rendered on the top-right of the image. */
   action?: ReactNode;
   showStatus?: boolean;
+  /** Shows the wishlist heart toggle overlay. Defaults to true. */
+  showWishlistButton?: boolean;
   className?: string;
 };
 
@@ -96,6 +99,7 @@ export default function ListingCard({
   href,
   action,
   showStatus = false,
+  showWishlistButton = true,
   className,
 }: ListingCardProps) {
   const [failedImage, setFailedImage] = useState<string | null>(null);
@@ -164,9 +168,28 @@ export default function ListingCard({
           </span>
         ) : null}
 
-        {action ? (
+        {showWishlistButton || action ? (
           <div className="absolute right-3 top-3 z-10 flex items-center gap-1.5">
             {action}
+            {showWishlistButton ? (
+              <WishlistHeartButton
+                listingId={listingId}
+                listingTitle={title}
+                listingSnapshot={{
+                  title,
+                  description,
+                  images: listing.images?.filter(
+                    (value): value is string =>
+                      typeof value === "string" && value.trim().length > 0,
+                  ),
+                  image: imageSrc,
+                  price: listing.price,
+                  condition: listing.condition ?? undefined,
+                  location: listing.location ?? undefined,
+                  categoryName: category || undefined,
+                }}
+              />
+            ) : null}
           </div>
         ) : null}
       </div>

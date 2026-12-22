@@ -1,6 +1,7 @@
 "use client";
 
 import { apiFetch, ApiError } from "@/lib/api";
+import type { OrderStatus, PaymentStatus } from "@/lib/types/user";
 import type { ListingCondition } from "@/types/listing";
 
 export type SellerListingStatus =
@@ -60,6 +61,45 @@ export type PaginatedSellerListings = {
 export type SellerCategoryOption = {
   _id: string;
   name: string;
+};
+
+export type SellerStatsListings = {
+  active: number;
+  pending: number;
+  sold: number;
+  rejected: number;
+  total: number;
+};
+
+export type SellerRecentOrder = {
+  id: string;
+  amount: number;
+  orderStatus: OrderStatus;
+  paymentStatus: PaymentStatus;
+  createdAt: string;
+  listingTitle: string;
+  listingImage: string;
+  buyerName: string;
+};
+
+export type SellerMonthlyRevenue = {
+  month: string;
+  revenue: number;
+};
+
+export type SellerListingStatusSlice = {
+  name: string;
+  value: number;
+};
+
+export type SellerDashboardStats = {
+  listings: SellerStatsListings;
+  totalOrders: number;
+  totalRevenue: number;
+  pendingShipments: number;
+  recentOrders: SellerRecentOrder[];
+  monthlyRevenue: SellerMonthlyRevenue[];
+  listingStatusDistribution: SellerListingStatusSlice[];
 };
 
 type RawEnvelope<T> = {
@@ -223,6 +263,98 @@ function toPartialListingPayload(
   }
 
   return body;
+}
+
+function normalizeOrderStatus(value: unknown): OrderStatus {
+  const status = toText(value, "pending").trim().toLowerCase();
+  if (status === "processing") return "confirmed";
+  if (
+    status === "pending" ||
+    status === "confirmed" ||
+    status === "shipped" ||
+    status === "delivered" ||
+    status === "cancelled" ||
+    status === "refunded"
+  ) {
+    return status;
+  }
+  return "pending";
+}
+
+function normalizePaymentStatus(value: unknown): PaymentStatus {
+  const status = toText(value, "unpaid").trim().toLowerCase();
+  if (
+    status === "unpaid" ||
+    status === "pending" ||
+    status === "paid" ||
+    status === "failed" ||
+    status === "refunded"
+  ) {
+    return status;
+  }
+  if (status === "completed" || status === "success") return "paid";
+  if (status === "cancelled" || status === "canceled") return "failed";
+  return "unpaid";
+}
+
+function normalizeSellerRecentOrder(
+  raw: unknown,
+  index: number,
+): SellerRecentOrder {
+  const record = asRecord(raw);
+  return {
+    id: normalizeId(record._id ?? record.id) || `order_${index}`,
+    amount: toNumber(record.amount ?? record.total),
+    orderStatus: normalizeOrderStatus(record.status ?? record.orderStatus),
+    paymentStatus: normalizePaymentStatus(record.paymentStatus),
+    createdAt: toText(record.createdAt),
+    listingTitle: toText(record.listingTitle ?? record.title, "Listing"),
+    listingImage: toText(record.listingImage ?? record.image),
+    buyerName: toText(record.buyerName ?? record.buyer, "Buyer"),
+  };
+}
+
+export async function getSellerStats(): Promise<SellerDashboardStats> {
+  const raw = await apiFetch<unknown>("/stats/seller");
+  const record = asRecord(raw);
+  const listingsRecord = asRecord(record.listings);
+  const active = toNumber(listingsRecord.active);
+  const pending = toNumber(listingsRecord.pending);
+  const sold = toNumber(listingsRecord.sold);
+  const rejected = toNumber(listingsRecord.rejected);
+  const total =
+    toNumber(listingsRecord.total) || active + pending + sold + rejected;
+  const recentOrdersRaw = Array.isArray(record.recentOrders)
+    ? record.recentOrders
+    : [];
+  const monthlyRaw = Array.isArray(record.monthlyRevenue)
+    ? record.monthlyRevenue
+    : [];
+  const distributionRaw = Array.isArray(record.listingStatusDistribution)
+    ? record.listingStatusDistribution
+    : [];
+
+  return {
+    listings: { active, pending, sold, rejected, total },
+    totalOrders: toNumber(record.totalOrders),
+    totalRevenue: toNumber(record.totalRevenue),
+    pendingShipments: toNumber(record.pendingShipments),
+    recentOrders: recentOrdersRaw.map(normalizeSellerRecentOrder),
+    monthlyRevenue: monthlyRaw.map((entry) => {
+      const item = asRecord(entry);
+      return {
+        month: toText(item.month ?? item.label),
+        revenue: toNumber(item.revenue ?? item.amount),
+      };
+    }),
+    listingStatusDistribution: distributionRaw.map((entry) => {
+      const item = asRecord(entry);
+      return {
+        name: toText(item.name ?? item.label, "Other"),
+        value: toNumber(item.value ?? item.count),
+      };
+    }),
+  };
 }
 
 export async function getSellerListings(

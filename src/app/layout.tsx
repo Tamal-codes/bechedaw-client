@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import { Toaster } from "sonner";
 import MotionProvider from "@/components/providers/MotionProvider";
+import WishlistProvider from "@/components/providers/WishlistProvider";
 import "./globals.css";
 import AssistantWidget from "@/components/chat/AssistantWidget";
 
@@ -32,13 +33,15 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
     >
       <body className="flex min-h-full flex-col bg-white text-ink">
         <MotionProvider>
-          {children}
-          <Toaster
-            position="top-right"
-            richColors
-            closeButton
-            toastOptions={{ className: "font-sans" }}
-          />
+          <WishlistProvider>
+            {children}
+            <Toaster
+              position="top-right"
+              richColors
+              closeButton
+              toastOptions={{ className: "font-sans" }}
+            />
+          </WishlistProvider>
         </MotionProvider>
         <AssistantWidget />
       </body>

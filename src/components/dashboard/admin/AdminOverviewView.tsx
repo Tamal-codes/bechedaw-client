@@ -29,7 +29,6 @@ import {
   YAxis,
 } from "recharts";
 import ChartCard from "@/components/dashboard/ChartCard";
-import DemoDataNotice from "@/components/dashboard/DemoDataNotice";
 import ErrorState from "@/components/dashboard/ErrorState";
 import PageHeader from "@/components/dashboard/PageHeader";
 import StatCard from "@/components/dashboard/StatCard";
@@ -56,33 +55,12 @@ const DONUT_COLORS = {
   active: "#10b981",
   pending: "#f59e0b",
   sold: "#0ea5e9",
-  other: "#cbd5e1",
 };
 
 type OverviewResult = {
   key: string;
   stats: AdminStats;
-  isMock: boolean;
 };
-
-function buildLineData(stats: AdminStats | null) {
-  const months = new Set<string>();
-  for (const entry of stats?.monthlyListings ?? []) months.add(entry.month);
-  for (const entry of stats?.monthlyOrders ?? []) months.add(entry.month);
-
-  const listingMap = new Map(
-    (stats?.monthlyListings ?? []).map((entry) => [entry.month, entry.count]),
-  );
-  const orderMap = new Map(
-    (stats?.monthlyOrders ?? []).map((entry) => [entry.month, entry.count]),
-  );
-
-  return [...months].map((month) => ({
-    month,
-    listings: listingMap.get(month) ?? 0,
-    orders: orderMap.get(month) ?? 0,
-  }));
-}
 
 function PendingApplicationsCard({
   count,
@@ -237,7 +215,6 @@ export default function AdminOverviewView() {
         setResult({
           key: requestKey,
           stats: response.data,
-          isMock: response.isMock,
         });
         setError(null);
       })
@@ -258,14 +235,9 @@ export default function AdminOverviewView() {
   }, [requestKey]);
 
   const stats = current?.stats ?? null;
-  const isMock = current?.isMock ?? false;
 
-  const lineData = buildLineData(stats);
-  const revenueData = (stats?.monthlyRevenue ?? []).map((entry) => ({
-    month: entry.month,
-    amount: Number(entry.amount) || 0,
-  }));
-  const topCategories = (stats?.topCategories ?? []).slice(0, 6);
+  const monthly = stats?.monthly ?? [];
+  const topCategories = stats?.topCategories ?? [];
 
   const listingBreakdown = stats
     ? [
@@ -283,17 +255,6 @@ export default function AdminOverviewView() {
           name: "Sold",
           value: stats.listings.sold,
           color: DONUT_COLORS.sold,
-        },
-        {
-          name: "Other",
-          value: Math.max(
-            0,
-            stats.listings.total -
-              stats.listings.active -
-              stats.listings.pending -
-              stats.listings.sold,
-          ),
-          color: DONUT_COLORS.other,
         },
       ].filter((entry) => entry.value > 0)
     : [];
@@ -337,11 +298,6 @@ export default function AdminOverviewView() {
         />
       ) : (
         <>
-          <DemoDataNotice
-            show={isMock}
-            message="Preview data — the admin stats API isn't connected yet, so these cards and charts use sample data from src/lib/mock for review."
-          />
-
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-5">
             <StatCard
               icon={Users}
@@ -395,7 +351,7 @@ export default function AdminOverviewView() {
               icon={CircleDollarSign}
               tone="rose"
               label="Total Revenue"
-              value={stats ? formatCompactBDT(stats.totalRevenue) : "—"}
+              value={stats ? formatBDT(stats.totalRevenue) : "—"}
               hint="Paid order revenue"
               loading={loading}
             />
@@ -406,7 +362,7 @@ export default function AdminOverviewView() {
               title="Listings vs orders"
               description="New listings and orders over the last six months."
               loading={loading}
-              empty={!loading && lineData.length === 0}
+              empty={!loading && monthly.length === 0}
               emptyMessage="No listing or order activity recorded yet."
               className="xl:col-span-2"
             >
@@ -417,7 +373,7 @@ export default function AdminOverviewView() {
               >
                 <ResponsiveContainer width="100%" height="100%">
                   <LineChart
-                    data={lineData}
+                    data={monthly}
                     margin={{ top: 8, right: 8, left: 0, bottom: 0 }}
                   >
                     <CartesianGrid
@@ -492,7 +448,7 @@ export default function AdminOverviewView() {
               title="Monthly revenue"
               description="Paid order revenue over the last six months."
               loading={loading}
-              empty={!loading && revenueData.length === 0}
+              empty={!loading && monthly.length === 0}
               emptyMessage="No revenue recorded yet."
             >
               <div
@@ -502,7 +458,7 @@ export default function AdminOverviewView() {
               >
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart
-                    data={revenueData}
+                    data={monthly}
                     margin={{ top: 8, right: 8, left: 0, bottom: 0 }}
                   >
                     <CartesianGrid
@@ -522,9 +478,7 @@ export default function AdminOverviewView() {
                       tickLine={false}
                       width={48}
                       tick={{ fontSize: 11, fill: "#94a3b8" }}
-                      tickFormatter={(value) =>
-                        formatCompactBDT(Number(value)).replace("BDT ", "৳")
-                      }
+                      tickFormatter={(value) => formatCompactBDT(Number(value))}
                     />
                     <Tooltip
                       cursor={{ fill: "rgba(29,78,245,0.06)" }}
@@ -537,7 +491,7 @@ export default function AdminOverviewView() {
                       formatter={(value) => [formatBDT(Number(value)), "Revenue"]}
                     />
                     <Bar
-                      dataKey="amount"
+                      dataKey="revenue"
                       name="Revenue"
                       fill="#1d4ef5"
                       radius={[8, 8, 0, 0]}

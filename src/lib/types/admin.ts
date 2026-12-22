@@ -2,6 +2,8 @@ import type {
   ListingStatus,
   ListingSummary,
   OrderParty,
+  OrderPayment,
+  OrderShippingAddress,
   OrderStatus,
   OrderTimelineEvent,
   PaginationMeta,
@@ -106,6 +108,21 @@ export type AdminUser = {
   orders?: AdminOrder[];
 };
 
+export type AdminUserOrder = {
+  id: string;
+  amount: number;
+  status: OrderStatus;
+  paymentStatus: PaymentStatus;
+  createdAt: string;
+  listingTitle: string;
+  listingImage?: string;
+};
+
+export type AdminUserDetail = {
+  user: AdminUser;
+  orders: AdminUserOrder[];
+};
+
 export type AdminSeller = {
   id: string;
   userId?: string;
@@ -146,6 +163,8 @@ export type AdminCategoryInput = {
   isActive: boolean;
 };
 
+export type AdminCategoryUpdateInput = Partial<AdminCategoryInput>;
+
 export type AdminOrder = {
   id: string;
   orderNumber?: string;
@@ -162,12 +181,17 @@ export type AdminOrder = {
   createdAt: string;
   updatedAt?: string;
   deliveryAddress?: string;
+  shippingAddress?: OrderShippingAddress;
   timeline?: OrderTimelineEvent[];
 };
 
+export type AdminOrderDetail = AdminOrder & {
+  payments: OrderPayment[];
+};
+
 export type AdminTransactionStatus =
-  | "completed"
   | "pending"
+  | "paid"
   | "failed"
   | "refunded";
 
@@ -181,6 +205,18 @@ export type AdminTransaction = {
   method: string;
   status: AdminTransactionStatus;
   createdAt: string;
+  listingTitle?: string;
+};
+
+export type PaginatedAdminTransactions = {
+  data: AdminTransaction[];
+  pagination: PaginationMeta;
+};
+
+export type AdminTransactionsQuery = {
+  page?: number;
+  limit?: number;
+  status?: AdminTransactionStatus | "all";
 };
 
 export type AdminReview = {
@@ -211,6 +247,13 @@ export type AdminApplicationTrend = {
   approved: number;
 };
 
+export type AdminMonthlyStat = {
+  month: string;
+  listings: number;
+  orders: number;
+  revenue: number;
+};
+
 export type AdminStats = {
   totalUsers: number;
   totalSellers: {
@@ -221,13 +264,12 @@ export type AdminStats = {
     active: number;
     pending: number;
     sold: number;
+    rejected: number;
     total: number;
   };
   totalOrders: number;
   totalRevenue: number;
-  monthlyListings: AdminMonthlyCount[];
-  monthlyOrders: AdminMonthlyCount[];
-  monthlyRevenue: AdminMonthlyRevenue[];
+  monthly: AdminMonthlyStat[];
   topCategories: Array<{ name: string; count: number }>;
   pendingSellerApplications: number;
   applicationTrend: AdminApplicationTrend[];
@@ -248,8 +290,21 @@ export type PaginatedAdminOrders = {
   pagination: PaginationMeta;
 };
 
+export type PaginatedAdminReviews = {
+  data: AdminReview[];
+  pagination: PaginationMeta;
+};
+
+export type AdminReviewsQuery = {
+  rating?: number | "all";
+  page?: number;
+  limit?: number;
+};
+
 export type AdminUsersQuery = {
   search?: string;
+  role?: AdminRole | "all";
+  banned?: boolean;
   page?: number;
   limit?: number;
 };

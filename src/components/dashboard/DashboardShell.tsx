@@ -2,24 +2,16 @@
 
 import { AnimatePresence, motion } from "framer-motion";
 import {
-  Bell,
   ChevronDown,
   ChevronRight,
-  CircleDollarSign,
   ExternalLink,
-  Heart,
   LoaderCircle,
   LogOut,
   Menu,
-  Package,
   PanelLeftClose,
   PanelLeftOpen,
-  ShieldCheck,
-  Star,
-  Store,
   UserRound,
   X,
-  type LucideIcon,
 } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
@@ -27,6 +19,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { Logo } from "@/components/ui/Logo";
+import NotificationBell from "@/components/notifications/NotificationBell";
 import { signOut } from "@/lib/auth-client";
 import {
   getRoleHome,
@@ -36,113 +29,6 @@ import {
 } from "@/lib/dashboard-types";
 import { cn } from "@/lib/format";
 import { findActiveNavItem, getHeaderTitle, getNavForRole } from "./nav-config";
-
-type ShellNotification = {
-  id: string;
-  title: string;
-  body: string;
-  time: string;
-  icon: LucideIcon;
-  tone: "brand" | "emerald" | "amber" | "rose";
-  unread: boolean;
-};
-
-const SHELL_NOTIFICATIONS: Record<DashboardRole, ShellNotification[]> = {
-  user: [
-    {
-      id: "u-1",
-      title: "Order BC-1049 is being prepared",
-      body: "Rewind Wardrobe is getting your denim jacket ready for dispatch.",
-      time: "1h ago",
-      icon: Package,
-      tone: "brand",
-      unread: true,
-    },
-    {
-      id: "u-2",
-      title: "Price drop on a saved find",
-      body: "A listing in your wishlist just got BDT 600 cheaper.",
-      time: "Yesterday",
-      icon: Heart,
-      tone: "rose",
-      unread: true,
-    },
-    {
-      id: "u-3",
-      title: "How was your desk?",
-      body: "Leave a quick review for your delivered order and help other buyers.",
-      time: "2d ago",
-      icon: Star,
-      tone: "amber",
-      unread: false,
-    },
-  ],
-  seller: [
-    {
-      id: "s-1",
-      title: "New order for your headphones",
-      body: "A buyer confirmed an order worth BDT 18,620. Pack it for shipping.",
-      time: "35m ago",
-      icon: Package,
-      tone: "brand",
-      unread: true,
-    },
-    {
-      id: "s-2",
-      title: "Payout processed",
-      body: "BDT 42,300 was sent to your bKash account yesterday.",
-      time: "Yesterday",
-      icon: CircleDollarSign,
-      tone: "emerald",
-      unread: true,
-    },
-    {
-      id: "s-3",
-      title: "Listing approved",
-      body: "Your new camera lens is now live on Bechedaw.com.",
-      time: "3d ago",
-      icon: ShieldCheck,
-      tone: "amber",
-      unread: false,
-    },
-  ],
-  admin: [
-    {
-      id: "a-1",
-      title: "New seller application",
-      body: "DeskCraft submitted business documents for review.",
-      time: "20m ago",
-      icon: Store,
-      tone: "brand",
-      unread: true,
-    },
-    {
-      id: "a-2",
-      title: "Listing flagged by the community",
-      body: "A listing in Electronics was reported twice for an inaccurate description.",
-      time: "2h ago",
-      icon: ShieldCheck,
-      tone: "rose",
-      unread: true,
-    },
-    {
-      id: "a-3",
-      title: "Transaction batch needs attention",
-      body: "3 refunds are waiting in the payout queue.",
-      time: "Yesterday",
-      icon: CircleDollarSign,
-      tone: "amber",
-      unread: false,
-    },
-  ],
-};
-
-const NOTIFICATION_TONES: Record<ShellNotification["tone"], string> = {
-  brand: "bg-brand-50 text-brand-600 ring-brand-100",
-  emerald: "bg-emerald-50 text-emerald-600 ring-emerald-100",
-  amber: "bg-amber-50 text-amber-600 ring-amber-100",
-  rose: "bg-rose-50 text-rose-600 ring-rose-100",
-};
 
 const ROLE_BADGE_TONES: Record<DashboardRole, string> = {
   user: "bg-brand-50 text-brand-700 ring-brand-100",
@@ -210,11 +96,9 @@ export default function DashboardShell({
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
-  const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
 
   const profileRef = useRef<HTMLDivElement>(null);
-  const notificationsRef = useRef<HTMLDivElement>(null);
 
   const role = user.role;
   const roleHome = getRoleHome(role);
@@ -252,30 +136,19 @@ export default function DashboardShell({
         return items;
       })();
 
-  const notifications = SHELL_NOTIFICATIONS[role];
-  const unreadCount = notifications.filter((item) => item.unread).length;
-
-  // Close popovers when the route changes so they never linger across pages.
+  // Close the profile popover when the route changes so it never lingers.
   function closePopovers() {
     setProfileOpen(false);
-    setNotificationsOpen(false);
   }
 
   useEffect(() => {
-    if (!profileOpen && !notificationsOpen) return;
+    if (!profileOpen) return;
 
     const handlePointerDown = (event: PointerEvent) => {
       const target = event.target as Node | null;
       if (!target) return;
-      if (profileOpen && profileRef.current && !profileRef.current.contains(target)) {
+      if (profileRef.current && !profileRef.current.contains(target)) {
         setProfileOpen(false);
-      }
-      if (
-        notificationsOpen &&
-        notificationsRef.current &&
-        !notificationsRef.current.contains(target)
-      ) {
-        setNotificationsOpen(false);
       }
     };
 
@@ -289,7 +162,7 @@ export default function DashboardShell({
       document.removeEventListener("pointerdown", handlePointerDown);
       document.removeEventListener("keydown", handleKeyDown);
     };
-  }, [profileOpen, notificationsOpen]);
+  }, [profileOpen]);
 
   useEffect(() => {
     if (!mobileOpen) return;
@@ -466,65 +339,6 @@ export default function DashboardShell({
     </div>
   );
 
-  const notificationPanel = (
-    <div
-      role="dialog"
-      aria-label="Notifications"
-      className="w-full overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-[0_28px_70px_-30px_rgba(11,23,69,0.5)]"
-    >
-      <div className="flex items-center justify-between gap-3 border-b border-slate-100 px-4 py-3.5">
-        <div>
-          <p className="text-sm font-semibold text-ink">Notifications</p>
-          <p className="text-[11px] text-slate-400">
-            {unreadCount > 0 ? `${unreadCount} unread update${unreadCount > 1 ? "s" : ""}` : "You're all caught up"}
-          </p>
-        </div>
-        <span className="rounded-full bg-brand-50 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.12em] text-brand-700 ring-1 ring-brand-100">
-          Preview
-        </span>
-      </div>
-      <ul className="max-h-[22rem] divide-y divide-slate-100 overflow-y-auto">
-        {notifications.map((item) => {
-          const Icon = item.icon;
-          return (
-            <li key={item.id} className="relative flex gap-3 px-4 py-3.5">
-              <span
-                className={cn(
-                  "grid size-9 shrink-0 place-items-center rounded-xl ring-1 ring-inset",
-                  NOTIFICATION_TONES[item.tone],
-                )}
-              >
-                <Icon className="size-4" aria-hidden="true" />
-              </span>
-              <div className="min-w-0 flex-1">
-                <div className="flex items-start justify-between gap-2">
-                  <p className="text-xs font-semibold leading-snug text-ink">
-                    {item.title}
-                  </p>
-                  {item.unread ? (
-                    <span
-                      aria-label="Unread"
-                      className="mt-1 size-1.5 shrink-0 rounded-full bg-brand-600"
-                    />
-                  ) : null}
-                </div>
-                <p className="mt-1 text-[11px] leading-relaxed text-slate-500">
-                  {item.body}
-                </p>
-                <p className="mt-1.5 text-[10px] font-medium uppercase tracking-[0.1em] text-slate-400">
-                  {item.time}
-                </p>
-              </div>
-            </li>
-          );
-        })}
-      </ul>
-      <p className="border-t border-slate-100 bg-slate-50/70 px-4 py-2.5 text-center text-[11px] text-slate-400">
-        Notifications are UI-only for now.
-      </p>
-    </div>
-  );
-
   return (
     <div className="flex min-h-svh w-full bg-mist text-ink">
       {/* Desktop sidebar */}
@@ -698,48 +512,10 @@ export default function DashboardShell({
 
             <div className="flex shrink-0 items-center gap-1.5 sm:gap-2.5">
               {/* Notifications */}
-              <div ref={notificationsRef} className="relative">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setNotificationsOpen((value) => !value);
-                    setProfileOpen(false);
-                  }}
-                  aria-label={
-                    unreadCount > 0
-                      ? `Notifications, ${unreadCount} unread`
-                      : "Notifications"
-                  }
-                  aria-haspopup="dialog"
-                  aria-expanded={notificationsOpen}
-                  className={cn(
-                    "relative grid size-10 place-items-center rounded-full border border-slate-200 bg-white text-slate-500 transition hover:border-brand-200 hover:bg-brand-50 hover:text-brand-700",
-                    FOCUS_RING,
-                    notificationsOpen && "border-brand-200 bg-brand-50 text-brand-700",
-                  )}
-                >
-                  <Bell className="size-[18px]" aria-hidden="true" />
-                  {unreadCount > 0 ? (
-                    <span
-                      aria-hidden="true"
-                      className="absolute right-2 top-2 size-2 rounded-full bg-rose-500 ring-2 ring-white"
-                    />
-                  ) : null}
-                </button>
-                <AnimatePresence>
-                  {notificationsOpen ? (
-                    <motion.div
-                      initial={{ opacity: 0, y: -6, scale: 0.98 }}
-                      animate={{ opacity: 1, y: 0, scale: 1 }}
-                      exit={{ opacity: 0, y: -6, scale: 0.98 }}
-                      transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
-                      className="fixed inset-x-3 top-[72px] z-50 origin-top sm:absolute sm:inset-x-auto sm:right-0 sm:top-full sm:w-[min(20rem,calc(100vw-2rem))] sm:pt-2.5"
-                    >
-                      {notificationPanel}
-                    </motion.div>
-                  ) : null}
-                </AnimatePresence>
-              </div>
+              <NotificationBell
+                buttonClassName="relative grid size-10 place-items-center rounded-full border border-slate-200 bg-white text-slate-500 transition hover:border-brand-200 hover:bg-brand-50 hover:text-brand-700 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-brand-100"
+                panelClassName="fixed inset-x-3 top-[72px] z-50 origin-top sm:absolute sm:inset-x-auto sm:right-0 sm:top-full sm:w-[min(22rem,calc(100vw-2rem))] sm:pt-2.5"
+              />
 
               <span
                 aria-hidden="true"
@@ -752,7 +528,6 @@ export default function DashboardShell({
                   type="button"
                   onClick={() => {
                     setProfileOpen((value) => !value);
-                    setNotificationsOpen(false);
                   }}
                   aria-haspopup="menu"
                   aria-expanded={profileOpen}

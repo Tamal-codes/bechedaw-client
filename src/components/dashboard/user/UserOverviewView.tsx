@@ -1,7 +1,6 @@
 "use client";
 
 import {
-  AlertTriangle,
   ArrowRight,
   Heart,
   MessageSquareText,
@@ -24,7 +23,6 @@ import ChartCard from "@/components/dashboard/ChartCard";
 import DataTable, {
   type DataTableColumn,
 } from "@/components/dashboard/DataTable";
-import DemoDataNotice from "@/components/dashboard/DemoDataNotice";
 import EmptyState from "@/components/dashboard/EmptyState";
 import ErrorState from "@/components/dashboard/ErrorState";
 import ListingThumb from "@/components/dashboard/ListingThumb";
@@ -47,7 +45,7 @@ import {
   formatDate,
   shortOrderId,
 } from "@/lib/format";
-import { getMyReviews, getUserStats } from "@/lib/services/user";
+import { getUserStats } from "@/lib/services/user";
 import type {
   Order,
   UserDashboardStats,
@@ -82,13 +80,9 @@ function ReviewsListSkeleton() {
 function RecentReviewsCard({
   reviews,
   loading,
-  error,
-  onRetry,
 }: {
   reviews: UserReview[];
   loading: boolean;
-  error: string | null;
-  onRetry: () => void;
 }) {
   return (
     <section className={cn(panelClass, "flex h-full flex-col p-5 sm:p-6")}>
@@ -112,28 +106,6 @@ function RecentReviewsCard({
 
       {loading ? (
         <ReviewsListSkeleton />
-      ) : error ? (
-        <div
-          role="alert"
-          className="mt-4 flex flex-1 flex-col items-center justify-center rounded-2xl border border-dashed border-rose-200 bg-rose-50/50 px-5 py-8 text-center"
-        >
-          <span className="grid size-12 place-items-center rounded-2xl bg-white text-rose-600 ring-1 ring-rose-100">
-            <AlertTriangle className="size-5" aria-hidden="true" />
-          </span>
-          <p className="mt-3 text-sm font-semibold text-ink">
-            We couldn&apos;t load your recent reviews
-          </p>
-          <p className="mt-1 max-w-sm text-xs leading-relaxed text-slate-500">
-            {error}
-          </p>
-          <button
-            type="button"
-            onClick={onRetry}
-            className={cn(secondaryButtonClass, "mt-4 h-9 px-4 text-xs")}
-          >
-            Try again
-          </button>
-        </div>
       ) : reviews.length === 0 ? (
         <EmptyState
           compact
@@ -274,36 +246,20 @@ const RECENT_ORDER_COLUMNS: DataTableColumn<Order>[] = [
 type OverviewResult = {
   key: string;
   stats: UserDashboardStats;
-  isMock: boolean;
 };
 
 export default function UserOverviewView({ firstName }: { firstName: string }) {
   const [reloadKey, setReloadKey] = useState(0);
-  const [reviewsReloadKey, setReviewsReloadKey] = useState(0);
   const requestKey = `overview-${reloadKey}`;
-  const reviewsRequestKey = `overview-reviews-${reviewsReloadKey}`;
   const [result, setResult] = useState<OverviewResult | null>(null);
   const [error, setError] = useState<{ key: string; message: string } | null>(
     null,
   );
-  const [reviewsResult, setReviewsResult] = useState<{
-    key: string;
-    reviews: UserReview[];
-  } | null>(null);
-  const [reviewsError, setReviewsError] = useState<{
-    key: string;
-    message: string;
-  } | null>(null);
 
   const loading =
     result?.key !== requestKey && error?.key !== requestKey;
   const current = result?.key === requestKey ? result : null;
   const errorMessage = error?.key === requestKey ? error.message : null;
-  const reviewsLoading =
-    reviewsResult?.key !== reviewsRequestKey &&
-    reviewsError?.key !== reviewsRequestKey;
-  const reviewsErrorMessage =
-    reviewsError?.key === reviewsRequestKey ? reviewsError.message : null;
 
   useEffect(() => {
     let cancelled = false;
@@ -314,7 +270,6 @@ export default function UserOverviewView({ firstName }: { firstName: string }) {
         setResult({
           key: requestKey,
           stats: response.data,
-          isMock: response.isMock,
         });
         setError(null);
       })
@@ -334,54 +289,18 @@ export default function UserOverviewView({ firstName }: { firstName: string }) {
     };
   }, [requestKey]);
 
-  useEffect(() => {
-    let cancelled = false;
-
-    getMyReviews()
-      .then((response) => {
-        if (cancelled) return;
-        setReviewsResult({
-          key: reviewsRequestKey,
-          reviews: response.data,
-        });
-        setReviewsError(null);
-      })
-      .catch((caught: unknown) => {
-        if (cancelled) return;
-        setReviewsError({
-          key: reviewsRequestKey,
-          message:
-            caught instanceof Error && caught.message
-              ? caught.message
-              : "We couldn't load your reviews right now. Please try again.",
-        });
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [reviewsRequestKey]);
-
   const stats = current?.stats ?? null;
-  const isMock = current?.isMock ?? false;
-  const currentReviews =
-    reviewsResult?.key === reviewsRequestKey ? reviewsResult.reviews : [];
 
   const chartData = (stats?.monthlySpending ?? []).map((entry) => ({
     month: entry.month,
     amount: Number(entry.amount) || 0,
   }));
   const recentOrders = stats?.recentOrders ?? [];
-  const recentReviews = currentReviews.slice(0, 3);
+  const recentReviews = (stats?.recentReviews ?? []).slice(0, 3);
 
   function retry() {
     setError(null);
     setReloadKey((value) => value + 1);
-  }
-
-  function retryReviews() {
-    setReviewsError(null);
-    setReviewsReloadKey((value) => value + 1);
   }
 
   return (
@@ -415,11 +334,6 @@ export default function UserOverviewView({ firstName }: { firstName: string }) {
         />
       ) : (
         <>
-          <DemoDataNotice
-            show={isMock}
-            message="Preview data — the buyer stats API isn't connected yet, so these cards, the chart and recent activity use sample data from src/lib/mock for review."
-          />
-
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
             <StatCard
               icon={Package}
@@ -503,9 +417,7 @@ export default function UserOverviewView({ firstName }: { firstName: string }) {
                       tickLine={false}
                       width={54}
                       tick={{ fontSize: 11, fill: "#94a3b8" }}
-                      tickFormatter={(value) =>
-                        formatCompactBDT(Number(value)).replace("BDT ", "৳")
-                      }
+                      tickFormatter={(value) => formatCompactBDT(Number(value))}
                     />
                     <Tooltip
                       cursor={{
@@ -548,12 +460,7 @@ export default function UserOverviewView({ firstName }: { firstName: string }) {
               </div>
             </ChartCard>
 
-            <RecentReviewsCard
-              reviews={recentReviews}
-              loading={reviewsLoading}
-              error={reviewsErrorMessage}
-              onRetry={retryReviews}
-            />
+            <RecentReviewsCard reviews={recentReviews} loading={loading} />
           </div>
 
           <DataTable<Order>

@@ -83,6 +83,7 @@ const STATUS_TONES: Record<
   },
   transaction: {
     completed: "emerald",
+    paid: "emerald",
     pending: "amber",
     failed: "rose",
     refunded: "slate",

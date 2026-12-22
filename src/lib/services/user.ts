@@ -1,11 +1,6 @@
 "use client";
 
-import { apiFetch, ApiError, isMockableApiError } from "@/lib/api";
-import {
-  MOCK_USER_PROFILE,
-  MOCK_USER_STATS,
-  MOCK_WISHLIST,
-} from "@/lib/mock/user";
+import { apiFetch, ApiError } from "@/lib/api";
 import type {
   ListingSummary,
   Order,
@@ -27,30 +22,6 @@ import type {
   WishlistItem,
 } from "@/lib/types/user";
 import type { ServiceResult } from "@/lib/services/result";
-
-/**
- * TEMPORARY PREVIEW FALLBACKS
- * TODO: Remove the mock fallbacks from each service once the backend endpoints
- * are live. Every fallback returns `isMock: true` so pages can label preview
- * data and so it is obvious in code and UI which values are not live yet.
- */
-async function withMock<T>(
-  live: () => Promise<T>,
-  fallback: () => T,
-): Promise<ServiceResult<T>> {
-  try {
-    return { data: await live(), isMock: false };
-  } catch (error) {
-    if (isMockableApiError(error)) {
-      return { data: fallback(), isMock: true };
-    }
-    throw error;
-  }
-}
-
-function clone<T>(value: T): T {
-  return structuredClone(value);
-}
 
 function normalizeReview(
   raw: unknown,
@@ -509,24 +480,72 @@ function buildOrderQuery(
   return query.toString();
 }
 
+function normalizeWishlistItem(raw: unknown, index: number): WishlistItem {
+  const record = asRecord(raw);
+  const category = asRecord(record.category);
+  const images = normalizeImages(
+    record.images,
+    record.image ?? record.thumbnail,
+  );
+  const id = normalizeId(record._id ?? record.id) || `wishlist_${index}`;
+  const categoryName =
+    toText(record.categoryName ?? category.name).trim() || undefined;
+
+  return {
+    _id: normalizeId(record._id) || id,
+    id,
+    title: toText(record.title, "Untitled listing").trim() || "Untitled listing",
+    description: toText(record.description).trim() || undefined,
+    images,
+    image: images[0] ?? "",
+    price: toNumber(record.price),
+    condition: toText(record.condition).trim() || undefined,
+    location: toText(record.location).trim() || undefined,
+    categoryName,
+    category: categoryName,
+    sellerName: toText(record.sellerName).trim() || undefined,
+    views: toNumber(record.views),
+    createdAt: toText(record.createdAt).trim() || undefined,
+    savedAt:
+      toText(record.savedAt ?? record.createdAt).trim() || undefined,
+  };
+}
+
 export async function getUserStats(): Promise<
   ServiceResult<UserDashboardStats>
 > {
-  return withMock(
-    async () => {
-      const raw = await apiFetch<UserDashboardStats>("/stats/user");
-      return {
-        totalOrders: Number(raw?.totalOrders) || 0,
-        totalSpent: Number(raw?.totalSpent) || 0,
-        wishlistCount: Number(raw?.wishlistCount) || 0,
-        recentOrders: Array.isArray(raw?.recentOrders) ? raw.recentOrders : [],
-        monthlySpending: Array.isArray(raw?.monthlySpending)
-          ? raw.monthlySpending
-          : [],
-      };
+  const raw = await apiFetch<unknown>("/stats/user");
+  const record = asRecord(raw);
+  const recentOrdersRaw = Array.isArray(record.recentOrders)
+    ? record.recentOrders
+    : [];
+  const recentReviewsRaw = Array.isArray(record.recentReviews)
+    ? record.recentReviews
+    : [];
+  const monthlyRaw = Array.isArray(record.monthlySpending)
+    ? record.monthlySpending
+    : [];
+
+  return {
+    data: {
+      totalOrders: toNumber(record.totalOrders),
+      totalSpent: toNumber(record.totalSpent),
+      wishlistCount: toNumber(record.wishlistCount),
+      recentOrders: recentOrdersRaw.map((item, index) =>
+        normalizeOrder(item, "", index),
+      ),
+      recentReviews: recentReviewsRaw.map((item, index) =>
+        normalizeReview(item, index),
+      ),
+      monthlySpending: monthlyRaw.map((entry) => {
+        const item = asRecord(entry);
+        return {
+          month: toText(item.month ?? item.label),
+          amount: toNumber(item.amount ?? item.value),
+        };
+      }),
     },
-    () => clone(MOCK_USER_STATS),
-  );
+  };
 }
 
 export async function getMyOrders({
@@ -547,7 +566,6 @@ export async function getMyOrders({
       data,
       pagination: buildPagination(pagination, page, limit, data.length),
     },
-    isMock: false,
   };
 }
 
@@ -568,7 +586,6 @@ export async function getSellerSales({
       data,
       pagination: buildPagination(pagination, page, limit, data.length),
     },
-    isMock: false,
   };
 }
 
@@ -585,7 +602,7 @@ export async function getOrderById(
     );
   }
 
-  return { data: normalizeOrder(raw, id), isMock: false };
+  return { data: normalizeOrder(raw, id) };
 }
 
 async function patchOrderAction(
@@ -601,7 +618,7 @@ async function patchOrderAction(
       ? normalizeOrder(raw, id)
       : null;
 
-  return { data: order, isMock: false };
+  return { data: order };
 }
 
 export async function markOrderDelivered(
@@ -630,7 +647,7 @@ export async function getMyReviews(): Promise<
     normalizeReview(item, index),
   );
 
-  return { data: reviews, isMock: false };
+  return { data: reviews };
 }
 
 export async function submitReview(
@@ -650,47 +667,92 @@ export async function submitReview(
     comment: input.comment,
   });
 
-  return { data: review, isMock: false };
+  return { data: review };
 }
 
 export async function getMyProfile(
   fallbackProfile?: Partial<UserProfile>,
 ): Promise<ServiceResult<UserProfile>> {
-  return withMock(
-    async () => {
-      const data = await apiFetch<UserProfile>("/users/me");
-      return {
-        ...(fallbackProfile ?? {}),
-        ...data,
-        name: data?.name ?? fallbackProfile?.name ?? "",
-        email: data?.email ?? fallbackProfile?.email ?? "",
-      };
-    },
-    () => ({
-      ...clone(MOCK_USER_PROFILE),
+  const raw = await apiFetch<unknown>("/users/me");
+  const record = asRecord(raw);
+  const id = normalizeId(record._id ?? record.id);
+  const rawImage = record.image;
+  const image =
+    typeof rawImage === "string" && rawImage.trim()
+      ? rawImage.trim()
+      : rawImage === null
+        ? null
+        : (fallbackProfile?.image ?? null);
+
+  return {
+    data: {
       ...(fallbackProfile ?? {}),
-    }),
-  );
+      id: id || fallbackProfile?.id,
+      _id: id || undefined,
+      name:
+        toText(record.name).trim() ||
+        fallbackProfile?.name?.trim() ||
+        "",
+      email:
+        toText(record.email).trim() ||
+        fallbackProfile?.email?.trim() ||
+        "",
+      image,
+      role:
+        toText(record.role).trim() ||
+        fallbackProfile?.role,
+      sellerStatus:
+        typeof record.sellerStatus === "string" || record.sellerStatus === null
+          ? (record.sellerStatus as string | null)
+          : (fallbackProfile?.sellerStatus ?? null),
+      phone: toText(record.phone).trim(),
+      address: toText(record.address).trim(),
+      businessName: toText(record.businessName).trim(),
+      businessDescription: toText(record.businessDescription).trim(),
+      createdAt: toText(record.createdAt).trim() || undefined,
+    },
+  };
 }
 
 export async function updateMyProfile(
   input: UpdateProfileInput,
 ): Promise<ServiceResult<void>> {
-  return withMock(
-    async () => {
-      await apiFetch<unknown>("/users/me", {
-        method: "PATCH",
-        body: {
-          name: input.name,
-          image: input.image,
-          phone: input.phone ?? "",
-          address: input.address ?? "",
-        },
-      });
-      return undefined;
-    },
-    () => undefined,
-  );
+  const body: Record<string, unknown> = {
+    name: input.name.trim(),
+  };
+
+  if (input.image !== undefined) {
+    const trimmedImage = input.image.trim();
+    if (!trimmedImage) {
+      body.image = null;
+    } else if (/^https:\/\//i.test(trimmedImage)) {
+      body.image = trimmedImage;
+    } else {
+      throw new ApiError(
+        "Profile photos must be uploaded and saved as an https URL.",
+        400,
+        { code: "INVALID_IMAGE_URL" },
+      );
+    }
+  }
+
+  if (input.phone !== undefined) body.phone = input.phone.trim();
+  if (input.address !== undefined) body.address = input.address.trim();
+
+  if (input.businessName !== undefined) {
+    const businessName = input.businessName.trim();
+    if (businessName) body.businessName = businessName;
+  }
+  if (input.businessDescription !== undefined) {
+    body.businessDescription = input.businessDescription.trim();
+  }
+
+  await apiFetch<unknown>("/users/me", {
+    method: "PATCH",
+    body,
+  });
+
+  return { data: undefined };
 }
 
 export async function getMyApplication(): Promise<SellerApplication | null> {
@@ -739,31 +801,35 @@ export async function submitApplication(
 export async function getWishlist(): Promise<
   ServiceResult<WishlistItem[]>
 > {
-  return withMock(
-    async () => {
-      const raw = await apiFetch<
-        WishlistItem[] | { data?: WishlistItem[]; listings?: WishlistItem[] }
-      >("/users/me/wishlist");
-      if (Array.isArray(raw)) return raw;
-      if (Array.isArray(raw?.listings)) return raw.listings;
-      if (Array.isArray(raw?.data)) return raw.data;
-      return [];
-    },
-    () => clone(MOCK_WISHLIST),
-  );
+  const raw = await apiFetch<unknown>("/users/me/wishlist");
+  const record = asRecord(raw);
+  const list = Array.isArray(raw)
+    ? raw
+    : Array.isArray(record.data)
+      ? record.data
+      : Array.isArray(record.listings)
+        ? record.listings
+        : [];
+
+  return {
+    data: list.map((item, index) => normalizeWishlistItem(item, index)),
+  };
 }
 
 export async function toggleWishlist(
   listingId: string,
-): Promise<ServiceResult<void>> {
-  return withMock(
-    async () => {
-      await apiFetch<unknown>(
-        `/users/wishlist/${encodeURIComponent(listingId)}`,
-        { method: "PATCH" },
-      );
-      return undefined;
-    },
-    () => undefined,
+): Promise<ServiceResult<{ wishlisted: boolean }>> {
+  const raw = await apiFetch<unknown>(
+    `/users/wishlist/${encodeURIComponent(listingId)}`,
+    { method: "PATCH" },
   );
+  const record = asRecord(raw);
+  const nested = asRecord(record.data);
+  const value = record.wishlisted ?? nested.wishlisted;
+
+  return {
+    data: {
+      wishlisted: typeof value === "boolean" ? value : true,
+    },
+  };
 }

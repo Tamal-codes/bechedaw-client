@@ -19,11 +19,6 @@ const SELLER_SECTIONS: Record<string, { title: string; description: string }> = 
     description:
       "List a new pre-loved item with photos, pricing and a clear description buyers can trust.",
   },
-  profile: {
-    title: "Seller Profile",
-    description:
-      "Manage your storefront and seller account details.",
-  },
 };
 
 export default async function SellerSectionPage({

@@ -17,7 +17,6 @@ import ConfirmDialog from "@/components/dashboard/ConfirmDialog";
 import DataTable, {
   type DataTableColumn,
 } from "@/components/dashboard/DataTable";
-import DemoDataNotice from "@/components/dashboard/DemoDataNotice";
 import EmptyState from "@/components/dashboard/EmptyState";
 import ErrorState from "@/components/dashboard/ErrorState";
 import ListingThumb from "@/components/dashboard/ListingThumb";
@@ -28,6 +27,7 @@ import SearchFilterBar, {
 } from "@/components/dashboard/SearchFilterBar";
 import SideDrawer from "@/components/dashboard/SideDrawer";
 import StatusBadge from "@/components/dashboard/StatusBadge";
+import { Skeleton } from "@/components/dashboard/TableSkeleton";
 import UserAvatar from "@/components/dashboard/UserAvatar";
 import {
   dangerButtonClass,
@@ -37,6 +37,7 @@ import {
 } from "@/components/dashboard/styles";
 import { RefundRequestedBadge } from "@/components/dashboard/admin/AdminBadges";
 import {
+  getAdminOrderDetail,
   getAdminOrders,
   refundAdminOrder,
 } from "@/lib/services/admin";
@@ -49,6 +50,7 @@ import {
 } from "@/lib/format";
 import type {
   AdminOrder,
+  AdminOrderDetail,
   PaginatedAdminOrders,
 } from "@/lib/types/admin";
 import type {
@@ -56,7 +58,7 @@ import type {
   PaymentStatus,
 } from "@/lib/types/user";
 
-const PAGE_SIZE = 8;
+const PAGE_SIZE = 10;
 const SEARCH_DEBOUNCE_MS = 350;
 
 type StatusFilter = OrderStatus | "all";
@@ -69,6 +71,7 @@ const STATUS_OPTIONS: Array<{ label: string; value: StatusFilter }> = [
   { label: "Shipped", value: "shipped" },
   { label: "Delivered", value: "delivered" },
   { label: "Cancelled", value: "cancelled" },
+  { label: "Refunded", value: "refunded" },
 ];
 
 const PAYMENT_OPTIONS: Array<{ label: string; value: PaymentFilter }> = [
@@ -83,7 +86,11 @@ const PAYMENT_OPTIONS: Array<{ label: string; value: PaymentFilter }> = [
 type OrdersResult = {
   key: string;
   data: PaginatedAdminOrders;
-  isMock: boolean;
+};
+
+type DetailResult = {
+  key: string;
+  data: AdminOrderDetail;
 };
 
 function PartyCard({
@@ -137,9 +144,20 @@ function OrderDetails({
   order,
   onRefund,
 }: {
-  order: AdminOrder;
+  order: AdminOrderDetail;
   onRefund: () => void;
 }) {
+  const shipping = order.shippingAddress;
+  const hasShipping =
+    shipping &&
+    [
+      shipping.fullName,
+      shipping.phone,
+      shipping.address,
+      shipping.city,
+      shipping.notes,
+    ].some((part) => part.trim());
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center gap-2">
@@ -225,14 +243,33 @@ function OrderDetails({
         </div>
         <div className="col-span-2">
           <dt className="text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-400">
-            Delivery address
+            Shipping address
           </dt>
           <dd className="mt-1 flex items-start gap-1.5 text-sm leading-relaxed text-slate-700">
             <MapPin
               className="mt-0.5 size-3.5 shrink-0 text-slate-400"
               aria-hidden="true"
             />
-            {order.deliveryAddress ?? "No delivery address on file"}
+            {hasShipping ? (
+              <span>
+                {[shipping.fullName, shipping.phone]
+                  .filter(Boolean)
+                  .join(" · ")}
+                {(shipping.fullName || shipping.phone) && shipping.address
+                  ? " — "
+                  : ""}
+                {[shipping.address, shipping.city]
+                  .filter(Boolean)
+                  .join(", ")}
+                {shipping.notes ? (
+                  <span className="mt-1 block text-xs text-slate-500">
+                    Note: {shipping.notes}
+                  </span>
+                ) : null}
+              </span>
+            ) : (
+              order.deliveryAddress ?? "No shipping address on file"
+            )}
           </dd>
         </div>
       </dl>
@@ -248,16 +285,67 @@ function OrderDetails({
           <p className="mt-2 text-sm leading-relaxed text-rose-900">
             {order.refundReason}
           </p>
-          <button
-            type="button"
-            onClick={onRefund}
-            className={cn(dangerButtonClass, "mt-4 h-10 px-4 text-xs")}
-          >
-            <Undo2 className="size-3.5" aria-hidden="true" />
-            Approve refund
-          </button>
         </div>
       ) : null}
+
+      {order.paymentStatus === "paid" ? (
+        <div className="rounded-2xl border border-slate-200/80 bg-slate-50/60 p-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="min-w-0">
+              <p className="text-sm font-semibold text-ink">Refund payment</p>
+              <p className="mt-0.5 text-xs leading-relaxed text-slate-500">
+                Returns {formatBDT(order.amount)} to the buyer through Stripe.
+                This cannot be undone.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={onRefund}
+              className={cn(dangerButtonClass, "h-10 px-4 text-xs")}
+            >
+              <Undo2 className="size-3.5" aria-hidden="true" />
+              Refund
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      <div>
+        <h4 className="text-sm font-semibold text-ink">Payment history</h4>
+        {order.payments.length > 0 ? (
+          <ul className="mt-3 space-y-2.5">
+            {order.payments.map((payment, index) => (
+              <li
+                key={`${payment.transactionId}-${index}`}
+                className="rounded-2xl border border-slate-200/80 bg-slate-50/60 p-3.5"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="break-all font-mono text-[11px] font-semibold text-ink">
+                    {payment.transactionId || "No transaction ID"}
+                  </p>
+                  <StatusBadge
+                    status={payment.status}
+                    kind="transaction"
+                  />
+                </div>
+                <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-500">
+                  <span className="font-semibold text-ink">
+                    {formatBDT(payment.amount)}
+                  </span>
+                  <span>{payment.method || "—"}</span>
+                  {payment.createdAt ? (
+                    <span>{formatDateTime(payment.createdAt)}</span>
+                  ) : null}
+                </div>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="mt-2 text-xs text-slate-400">
+            No payment records are attached to this order.
+          </p>
+        )}
+      </div>
 
       {order.timeline && order.timeline.length > 0 ? (
         <div>
@@ -275,9 +363,9 @@ function OrderDetails({
                       </span>
                     ) : null}
                   </div>
-                  {event.description ? (
+                  {event.description || event.label ? (
                     <p className="mt-1 text-xs leading-relaxed text-slate-500">
-                      {event.description}
+                      {event.description ?? event.label}
                     </p>
                   ) : null}
                 </div>
@@ -285,7 +373,60 @@ function OrderDetails({
             ))}
           </ol>
         </div>
-      ) : null}
+      ) : (
+        <div>
+          <h4 className="text-sm font-semibold text-ink">Order timeline</h4>
+          <p className="mt-2 text-xs text-slate-400">
+            No timeline events recorded for this order yet.
+          </p>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function DetailsSkeleton() {
+  return (
+    <div className="space-y-6" role="status" aria-label="Loading order details">
+      <div className="flex gap-2">
+        <Skeleton className="h-5 w-20" />
+        <Skeleton className="h-5 w-16" />
+      </div>
+      <div className="grid gap-3 sm:grid-cols-2">
+        {Array.from({ length: 2 }, (_, index) => (
+          <div
+            key={index}
+            className="space-y-3 rounded-2xl border border-slate-200/80 bg-slate-50/60 p-4"
+          >
+            <Skeleton className="h-2.5 w-12" />
+            <div className="flex items-center gap-3">
+              <Skeleton className="size-10 shrink-0 rounded-full" />
+              <div className="flex-1 space-y-2">
+                <Skeleton className="h-3.5 w-2/3" />
+                <Skeleton className="h-3 w-1/2" />
+              </div>
+            </div>
+          </div>
+        ))}
+      </div>
+      <div className="space-y-3 rounded-2xl border border-slate-200/80 p-4">
+        <Skeleton className="h-2.5 w-12" />
+        <div className="flex items-center gap-3">
+          <Skeleton className="size-14 shrink-0 rounded-xl" />
+          <div className="flex-1 space-y-2">
+            <Skeleton className="h-4 w-3/4" />
+            <Skeleton className="h-3 w-1/2" />
+          </div>
+        </div>
+      </div>
+      <div className="grid grid-cols-2 gap-4 rounded-2xl border border-slate-200/80 bg-slate-50/60 p-4">
+        {Array.from({ length: 4 }, (_, index) => (
+          <div key={index} className="space-y-2">
+            <Skeleton className="h-2.5 w-14" />
+            <Skeleton className="h-3.5 w-24" />
+          </div>
+        ))}
+      </div>
     </div>
   );
 }
@@ -301,6 +442,12 @@ export default function AdminOrdersView() {
   const [reloadKey, setReloadKey] = useState(0);
 
   const [selectedOrder, setSelectedOrder] = useState<AdminOrder | null>(null);
+  const [detailResult, setDetailResult] = useState<DetailResult | null>(null);
+  const [detailError, setDetailError] = useState<{
+    key: string;
+    message: string;
+  } | null>(null);
+  const [detailReloadKey, setDetailReloadKey] = useState(0);
   const [refundTarget, setRefundTarget] = useState<AdminOrder | null>(null);
 
   const [result, setResult] = useState<OrdersResult | null>(null);
@@ -336,7 +483,6 @@ export default function AdminOrdersView() {
         setResult({
           key: requestKey,
           data: response.data,
-          isMock: response.isMock,
         });
         setError(null);
       })
@@ -356,6 +502,38 @@ export default function AdminOrdersView() {
     };
   }, [requestKey, search, status, paymentStatus, from, to, page]);
 
+  const selectedOrderId = selectedOrder?.id ?? null;
+  const detailKey = selectedOrderId
+    ? `${selectedOrderId}|${detailReloadKey}`
+    : null;
+
+  useEffect(() => {
+    if (!selectedOrderId) return;
+    let cancelled = false;
+    const key = `${selectedOrderId}|${detailReloadKey}`;
+
+    getAdminOrderDetail(selectedOrderId)
+      .then((response) => {
+        if (cancelled) return;
+        setDetailResult({ key, data: response.data });
+        setDetailError(null);
+      })
+      .catch((caught: unknown) => {
+        if (cancelled) return;
+        setDetailError({
+          key,
+          message:
+            caught instanceof Error && caught.message
+              ? caught.message
+              : "We couldn't load this order's details. Please try again.",
+        });
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedOrderId, detailReloadKey]);
+
   const loading = result?.key !== requestKey && error?.key !== requestKey;
   const current = result?.key === requestKey ? result : null;
   const errorMessage = error?.key === requestKey ? error.message : null;
@@ -371,6 +549,16 @@ export default function AdminOrdersView() {
     paymentStatus !== "all" ||
     Boolean(from) ||
     Boolean(to);
+
+  const detailLoading =
+    Boolean(detailKey) &&
+    detailResult?.key !== detailKey &&
+    detailError?.key !== detailKey;
+  const detailCurrent =
+    detailKey && detailResult?.key === detailKey ? detailResult.data : null;
+  const detailErrorMessage =
+    detailKey && detailError?.key === detailKey ? detailError.message : null;
+  const drawerOrder: AdminOrder | null = detailCurrent ?? selectedOrder;
 
   const statusFilter: SearchFilterSelect = {
     id: "admin-order-status",
@@ -415,16 +603,34 @@ export default function AdminOrdersView() {
     refresh();
   }
 
+  function openOrder(order: AdminOrder) {
+    setSelectedOrder(order);
+    setDetailError(null);
+  }
+
+  function closeDrawer() {
+    setSelectedOrder(null);
+    setDetailError(null);
+  }
+
+  function retryDetail() {
+    setDetailError(null);
+    setDetailReloadKey((value) => value + 1);
+  }
+
   async function runRefund() {
     if (!refundTarget) return;
-    await refundAdminOrder(refundTarget.id);
+    const response = await refundAdminOrder(refundTarget.id);
     toast.success(
-      `Refund approved for ${shortOrderId(
-        refundTarget.id,
-        refundTarget.orderNumber,
-      )}.`,
+      response.message ||
+        `Refund processed for ${shortOrderId(
+          refundTarget.id,
+          refundTarget.orderNumber,
+        )}.`,
     );
-    if (selectedOrder?.id === refundTarget.id) setSelectedOrder(null);
+    if (selectedOrder?.id === refundTarget.id) {
+      setDetailReloadKey((value) => value + 1);
+    }
     refresh();
   }
 
@@ -536,13 +742,13 @@ export default function AdminOrdersView() {
         <div className="flex flex-wrap gap-2 lg:justify-end">
           <button
             type="button"
-            onClick={() => setSelectedOrder(order)}
+            onClick={() => openOrder(order)}
             className={cn(subtleButtonClass, "w-full lg:w-auto")}
           >
             <Eye className="size-3.5" aria-hidden="true" />
             Details
           </button>
-          {order.refundRequested ? (
+          {order.paymentStatus === "paid" ? (
             <button
               type="button"
               onClick={() => setRefundTarget(order)}
@@ -562,7 +768,7 @@ export default function AdminOrdersView() {
       <PageHeader
         eyebrow="Orders & disputes"
         title="Orders"
-        description="Oversee orders across the platform, follow delivery issues and resolve refund requests."
+        description="Oversee orders across the platform, follow delivery issues and resolve refunds."
         action={
           <button
             type="button"
@@ -587,16 +793,11 @@ export default function AdminOrdersView() {
         />
       ) : (
         <>
-          <DemoDataNotice
-            show={Boolean(current?.isMock)}
-            message="Preview data — the admin orders API isn't connected yet, so this list uses sample orders from src/lib/mock. Search, filters, the date range and refund actions work on the sample set."
-          />
-
           <SearchFilterBar
             searchValue={searchInput}
             onSearchChange={setSearchInput}
             searchLabel="Search orders"
-            searchPlaceholder="Search by order ID, buyer, seller or listing…"
+            searchPlaceholder="Search by order ID or user name/email…"
             filters={[statusFilter, paymentFilter]}
             actions={
               hasActiveFilters ? (
@@ -725,26 +926,26 @@ export default function AdminOrdersView() {
 
       <SideDrawer
         open={Boolean(selectedOrder)}
-        onClose={() => setSelectedOrder(null)}
+        onClose={closeDrawer}
         title={
-          selectedOrder
-            ? shortOrderId(selectedOrder.id, selectedOrder.orderNumber)
+          drawerOrder
+            ? shortOrderId(drawerOrder.id, drawerOrder.orderNumber)
             : "Order details"
         }
-        description={selectedOrder?.buyer.name}
+        description={drawerOrder?.buyer.name}
         footer={
           <>
             <button
               type="button"
-              onClick={() => setSelectedOrder(null)}
+              onClick={closeDrawer}
               className={cn(secondaryButtonClass, "w-full sm:w-auto")}
             >
               Close
             </button>
-            {selectedOrder?.refundRequested ? (
+            {drawerOrder?.paymentStatus === "paid" ? (
               <button
                 type="button"
-                onClick={() => setRefundTarget(selectedOrder)}
+                onClick={() => setRefundTarget(drawerOrder)}
                 className={cn(dangerButtonClass, "w-full sm:w-auto")}
               >
                 <Undo2 className="size-4" aria-hidden="true" />
@@ -754,10 +955,18 @@ export default function AdminOrdersView() {
           </>
         }
       >
-        {selectedOrder ? (
+        {detailLoading ? (
+          <DetailsSkeleton />
+        ) : detailErrorMessage ? (
+          <ErrorState
+            title="We couldn't load this order"
+            message={detailErrorMessage}
+            onRetry={retryDetail}
+          />
+        ) : detailCurrent ? (
           <OrderDetails
-            order={selectedOrder}
-            onRefund={() => setRefundTarget(selectedOrder)}
+            order={detailCurrent}
+            onRefund={() => setRefundTarget(detailCurrent)}
           />
         ) : null}
       </SideDrawer>
@@ -770,10 +979,10 @@ export default function AdminOrdersView() {
         title={`Refund ${refundTarget ? shortOrderId(refundTarget.id, refundTarget.orderNumber) : "this order"}?`}
         description={
           refundTarget
-            ? `This marks the ${formatBDT(refundTarget.amount)} payment as refunded and closes the buyer's request. The order and review history are kept.`
+            ? `This returns ${formatBDT(refundTarget.amount)} to the buyer through Stripe. The money is returned to the buyer and this cannot be undone.`
             : ""
         }
-        confirmLabel="Approve refund"
+        confirmLabel="Refund via Stripe"
         variant="danger"
         onConfirm={runRefund}
       />

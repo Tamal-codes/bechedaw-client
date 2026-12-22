@@ -1,47 +1,44 @@
 "use client";
 
-import { apiFetch, ApiError, isMockableApiError } from "@/lib/api";
-import {
-  MOCK_ADMIN_CATEGORIES,
-  MOCK_ADMIN_LISTINGS,
-  MOCK_ADMIN_ORDERS,
-  MOCK_ADMIN_REVIEWS,
-  MOCK_ADMIN_SELLERS,
-  MOCK_ADMIN_TRANSACTIONS,
-  MOCK_ADMIN_USERS,
-  buildMockAdminStats,
-  nextMockSellerId,
-  refreshMockAdminDerived,
-} from "@/lib/mock/admin";
+import { apiFetch, ApiError } from "@/lib/api";
 import type { ServiceResult } from "@/lib/services/result";
 import type {
   AdminApplicationTrend,
   AdminCategory,
   AdminCategoryInput,
+  AdminCategoryUpdateInput,
   AdminListingCategory,
   AdminListingItem,
   AdminListingItemStatus,
   AdminListingItemsQuery,
-  AdminMonthlyCount,
-  AdminMonthlyRevenue,
+  AdminMonthlyStat,
   AdminOrder,
+  AdminOrderDetail,
   AdminOrdersQuery,
   AdminReview,
+  AdminReviewsQuery,
   AdminRole,
   AdminSellerStatus,
   AdminStats,
   AdminTransaction,
   AdminTransactionStatus,
+  AdminTransactionsQuery,
   AdminUser,
+  AdminUserDetail,
+  AdminUserOrder,
   AdminUsersQuery,
   PaginatedAdminListingItems,
   PaginatedAdminOrders,
+  PaginatedAdminReviews,
+  PaginatedAdminTransactions,
   PaginatedAdminUsers,
 } from "@/lib/types/admin";
 import type {
   ListingStatus,
   ListingSummary,
   OrderParty,
+  OrderPayment,
+  OrderShippingAddress,
   OrderStatus,
   OrderTimelineEvent,
   PaginationMeta,
@@ -68,30 +65,6 @@ export type SellerRow = {
   createdAt: string;
 };
 
-/**
- * TEMPORARY PREVIEW FALLBACKS
- * TODO: Remove the mock fallbacks from each service once the admin backend
- * endpoints are live. Every fallback returns `isMock: true` so pages can label
- * preview data and so it is obvious in code and UI which values are not live.
- */
-async function withMock<T>(
-  live: () => Promise<T>,
-  fallback: () => T,
-): Promise<ServiceResult<T>> {
-  try {
-    return { data: await live(), isMock: false };
-  } catch (error) {
-    if (isMockableApiError(error)) {
-      return { data: fallback(), isMock: true };
-    }
-    throw error;
-  }
-}
-
-function clone<T>(value: T): T {
-  return structuredClone(value);
-}
-
 function asRecord(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" && !Array.isArray(value)
     ? (value as Record<string, unknown>)
@@ -116,10 +89,20 @@ function toBoolean(value: unknown): boolean {
 function extractList(raw: unknown, keys: string[]): unknown[] {
   if (Array.isArray(raw)) return raw;
   const record = asRecord(raw);
+  const direct = findList(record, keys);
+  if (direct) return direct;
+  const nested = asRecord(record.data);
+  if (Object.keys(nested).length > 0) {
+    return findList(nested, keys) ?? [];
+  }
+  return [];
+}
+
+function findList(record: Record<string, unknown>, keys: string[]): unknown[] | null {
   for (const key of [...keys, "data", "items", "results"]) {
     if (Array.isArray(record[key])) return record[key] as unknown[];
   }
-  return [];
+  return null;
 }
 
 function extractPaginated(
@@ -131,24 +114,30 @@ function extractPaginated(
   if (Array.isArray(raw)) {
     return {
       items: raw,
-      pagination: buildPagination(undefined, fallbackPage, fallbackLimit, raw.length),
+      pagination: buildPagination(
+        undefined,
+        fallbackPage,
+        fallbackLimit,
+        raw.length,
+      ),
     };
   }
 
   const record = asRecord(raw);
-  let items: unknown[] = [];
-
-  for (const key of [...keys, "data", "items", "results"]) {
-    if (Array.isArray(record[key])) {
-      items = record[key] as unknown[];
-      break;
-    }
-  }
+  const nested = asRecord(record.data);
+  const directItems = findList(record, keys);
+  const nestedItems = directItems ? null : findList(nested, keys);
+  const items = directItems ?? nestedItems ?? [];
+  const paginationMeta =
+    record.pagination ??
+    record.meta ??
+    nested.pagination ??
+    nested.meta;
 
   return {
     items,
     pagination: buildPagination(
-      record.pagination ?? record.meta,
+      paginationMeta,
       fallbackPage,
       fallbackLimit,
       items.length,
@@ -187,29 +176,6 @@ function buildPagination(
       typeof record.hasPrevPage === "boolean"
         ? record.hasPrevPage
         : page > 1,
-  };
-}
-
-function paginateMock<T>(
-  items: T[],
-  page: number,
-  limit: number,
-): { data: T[]; pagination: PaginationMeta } {
-  const total = items.length;
-  const totalPages = Math.max(1, Math.ceil(total / limit));
-  const safePage = Math.min(Math.max(1, page), totalPages);
-  const start = (safePage - 1) * limit;
-
-  return {
-    data: items.slice(start, start + limit),
-    pagination: {
-      page: safePage,
-      limit,
-      total,
-      totalPages,
-      hasNextPage: safePage < totalPages,
-      hasPrevPage: safePage > 1,
-    },
   };
 }
 
@@ -294,23 +260,21 @@ function normalizePaymentStatus(value: unknown): PaymentStatus {
 
 function normalizeTransactionStatus(value: unknown): AdminTransactionStatus {
   const status = toText(value, "pending").trim().toLowerCase();
-  if (
-    status === "completed" ||
-    status === "pending" ||
-    status === "failed" ||
-    status === "refunded"
-  ) {
+  if (status === "pending" || status === "failed" || status === "refunded") {
     return status;
   }
-  if (status === "paid" || status === "success") return "completed";
+  if (status === "paid" || status === "completed" || status === "success") {
+    return "paid";
+  }
   if (status === "cancelled" || status === "canceled") return "failed";
   return "pending";
 }
 
 function normalizeParty(raw: unknown, fallbackName = "Unknown"): OrderParty {
   const value = asRecord(raw);
+  const id = toText(value.id ?? value._id);
   return {
-    id: value.id ? toText(value.id) : undefined,
+    id: id || undefined,
     name: toText(value.name, fallbackName),
     email: value.email ? toText(value.email) : undefined,
     phone: value.phone ? toText(value.phone) : undefined,
@@ -334,7 +298,7 @@ function normalizeListingSummary(
 ): ListingSummary {
   const value = asRecord(raw);
   return {
-    id: toText(value.id, "listing_unknown"),
+    id: toText(value.id ?? value._id, "listing_unknown"),
     title: toText(value.title ?? value.name, fallbackTitle),
     price: toNumber(value.price),
     image: toText(value.image ?? value.thumbnail),
@@ -397,18 +361,107 @@ function normalizeAdminListingItem(
   };
 }
 
+function normalizeShippingAddressValue(
+  value: unknown,
+): OrderShippingAddress | undefined {
+  if (typeof value === "string") {
+    const address = value.trim();
+    if (!address) return undefined;
+    return { fullName: "", phone: "", address, city: "", notes: "" };
+  }
+
+  const record = asRecord(value);
+  if (Object.keys(record).length === 0) return undefined;
+
+  const address = {
+    fullName: toText(record.fullName),
+    phone: toText(record.phone),
+    address: toText(record.address),
+    city: toText(record.city),
+    notes: toText(record.notes),
+  };
+
+  return Object.values(address).some(Boolean) ? address : undefined;
+}
+
+function formatShippingAddress(
+  address: OrderShippingAddress | undefined,
+): string | undefined {
+  if (!address) return undefined;
+  const formatted = [
+    address.fullName,
+    address.phone,
+    address.address,
+    address.city,
+    address.notes,
+  ]
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .join(", ");
+  return formatted || undefined;
+}
+
+function normalizeOrderPayment(raw: unknown): OrderPayment {
+  const value = asRecord(raw);
+  return {
+    transactionId: toText(value.transactionId),
+    method: toText(value.method, "—"),
+    status: toText(value.status, "pending").trim().toLowerCase(),
+    amount: toNumber(value.amount),
+    createdAt:
+      typeof value.createdAt === "string" || value.createdAt === null
+        ? value.createdAt
+        : undefined,
+  };
+}
+
 function normalizeAdminOrder(raw: unknown, index: number): AdminOrder {
   const value = asRecord(raw);
-  const listing = normalizeListingSummary(value.listing ?? value.item);
-  const buyer = normalizeParty(value.buyer ?? value.user ?? value.customer);
+  const listingRecord = asRecord(value.listing ?? value.item);
+  const listing = normalizeListingSummary(
+    Object.keys(listingRecord).length > 0
+      ? {
+          ...listingRecord,
+          title:
+            listingRecord.title ??
+            listingRecord.name ??
+            value.listingTitle,
+          image:
+            listingRecord.image ??
+            listingRecord.thumbnail ??
+            value.listingImage,
+          sellerName: listingRecord.sellerName ?? value.sellerName,
+        }
+      : {
+          title: value.listingTitle,
+          image: value.listingImage,
+          sellerName: value.sellerName,
+        },
+  );
+  const buyer = normalizeParty(
+    value.buyer ?? value.user ?? value.customer,
+    toText(value.buyerName, "Buyer"),
+  );
+  if (!buyer.email && value.buyerEmail) buyer.email = toText(value.buyerEmail);
+  if (!buyer.name || buyer.name === "Buyer") {
+    buyer.name = toText(value.buyerName, buyer.name || "Buyer");
+  }
   const seller = normalizeParty(
     value.seller,
     toText(value.sellerName, listing.sellerName ?? "Seller"),
   );
   const timelineRaw = Array.isArray(value.timeline) ? value.timeline : [];
+  const shippingAddress = normalizeShippingAddressValue(value.shippingAddress);
+  const deliveryAddress =
+    formatShippingAddress(shippingAddress) ??
+    (value.deliveryAddress
+      ? toText(value.deliveryAddress)
+      : value.address
+        ? toText(value.address)
+        : undefined);
 
   return {
-    id: toText(value.id, `order_${index}`),
+    id: toText(value.id ?? value._id, `order_${index}`),
     orderNumber: value.orderNumber ? toText(value.orderNumber) : undefined,
     buyer,
     seller,
@@ -436,11 +489,8 @@ function normalizeAdminOrder(raw: unknown, index: number): AdminOrder {
         : null,
     createdAt: toText(value.createdAt, new Date(0).toISOString()),
     updatedAt: value.updatedAt ? toText(value.updatedAt) : undefined,
-    deliveryAddress: value.deliveryAddress
-      ? toText(value.deliveryAddress)
-      : value.address
-        ? toText(value.address)
-        : undefined,
+    deliveryAddress,
+    shippingAddress,
     timeline: timelineRaw.map((entry): OrderTimelineEvent => {
       const event = asRecord(entry);
       return {
@@ -450,9 +500,32 @@ function normalizeAdminOrder(raw: unknown, index: number): AdminOrder {
         timestamp:
           typeof event.timestamp === "string" || event.timestamp === null
             ? event.timestamp
-            : undefined,
+            : typeof event.at === "string" || event.at === null
+              ? event.at
+              : undefined,
       };
     }),
+  };
+}
+
+function normalizeAdminUserOrder(raw: unknown, index: number): AdminUserOrder {
+  const value = asRecord(raw);
+  return {
+    id: toText(value._id ?? value.id, `order_${index}`),
+    amount: toNumber(value.amount ?? value.total),
+    status: normalizeOrderStatus(value.status ?? value.orderStatus),
+    paymentStatus: normalizePaymentStatus(value.paymentStatus),
+    createdAt: toText(value.createdAt, new Date(0).toISOString()),
+    listingTitle: toText(
+      value.listingTitle ?? asRecord(value.listing).title,
+      "Listing",
+    ),
+    listingImage:
+      typeof value.listingImage === "string"
+        ? value.listingImage
+        : typeof asRecord(value.listing).image === "string"
+          ? toText(asRecord(value.listing).image)
+          : undefined,
   };
 }
 
@@ -461,7 +534,7 @@ function normalizeAdminUser(raw: unknown, index: number): AdminUser {
   const ordersRaw = Array.isArray(value.orders) ? value.orders : [];
 
   return {
-    id: toText(value.id, `user_${index}`),
+    id: toText(value.id ?? value._id, `user_${index}`),
     name: toText(value.name, "Unnamed user"),
     email: toText(value.email, "No email"),
     image:
@@ -470,7 +543,9 @@ function normalizeAdminUser(raw: unknown, index: number): AdminUser {
         : null,
     role: normalizeRole(value.role),
     isBanned: toBoolean(value.isBanned ?? value.banned),
-    sellerStatus: value.sellerStatus ? normalizeSellerStatus(value.sellerStatus) : null,
+    sellerStatus: value.sellerStatus
+      ? normalizeSellerStatus(value.sellerStatus)
+      : null,
     joinedAt: toText(
       value.joinedAt ?? value.createdAt,
       new Date(0).toISOString(),
@@ -527,7 +602,7 @@ function normalizeSellerRow(raw: unknown): SellerRow {
 function normalizeAdminCategory(raw: unknown, index: number): AdminCategory {
   const value = asRecord(raw);
   return {
-    id: toText(value.id, `category_${index}`),
+    id: toText(value.id ?? value._id, `category_${index}`),
     name: toText(value.name, "Untitled category"),
     description: toText(value.description),
     image:
@@ -544,31 +619,94 @@ function normalizeAdminCategory(raw: unknown, index: number): AdminCategory {
 
 function normalizeAdminTransaction(raw: unknown, index: number): AdminTransaction {
   const value = asRecord(raw);
+  const buyerRaw = value.buyer ?? value.user;
+  const sellerRaw = value.seller;
+  const buyer = normalizeParty(
+    buyerRaw,
+    toText(value.buyerName, "Buyer"),
+  );
+  if (!buyer.name || buyer.name === "Buyer") {
+    buyer.name = toText(value.buyerName, buyer.name || "Buyer");
+  }
+  if (!buyer.email && value.buyerEmail) buyer.email = toText(value.buyerEmail);
+  const seller = normalizeParty(
+    sellerRaw,
+    toText(value.sellerName, "Seller"),
+  );
+  if (!seller.name || seller.name === "Seller") {
+    seller.name = toText(value.sellerName, seller.name || "Seller");
+  }
+  if (!seller.businessName && value.sellerBusinessName) {
+    seller.businessName = toText(value.sellerBusinessName);
+  }
+
   return {
-    id: toText(value.id ?? value.transactionId, `txn_${index}`),
-    orderId: toText(value.orderId ?? asRecord(value.order).id),
+    id: toText(
+      value.transactionId ?? value.id ?? value._id,
+      `txn_${index}`,
+    ),
+    orderId: toText(
+      value.orderId ??
+        asRecord(value.order)._id ??
+        asRecord(value.order).id ??
+        value.order,
+    ),
     orderNumber: value.orderNumber
       ? toText(value.orderNumber)
       : asRecord(value.order).orderNumber
         ? toText(asRecord(value.order).orderNumber)
         : undefined,
-    buyer: normalizeParty(value.buyer ?? value.user),
-    seller: normalizeParty(value.seller),
+    buyer,
+    seller,
     amount: toNumber(value.amount ?? value.total),
     method: toText(value.method ?? value.paymentMethod, "—"),
     status: normalizeTransactionStatus(value.status),
     createdAt: toText(value.createdAt, new Date(0).toISOString()),
+    listingTitle: toText(
+      value.listingTitle ?? asRecord(value.listing).title,
+      "",
+    ) || undefined,
   };
 }
 
 function normalizeAdminReview(raw: unknown, index: number): AdminReview {
   const value = asRecord(raw);
+  const reviewer = normalizeParty(
+    value.reviewer ?? value.user ?? value.buyer,
+    toText(value.reviewerName, "Reviewer"),
+  );
+  if (!reviewer.name || reviewer.name === "Reviewer") {
+    reviewer.name = toText(value.reviewerName, reviewer.name || "Reviewer");
+  }
+  if (!reviewer.email && value.reviewerEmail) {
+    reviewer.email = toText(value.reviewerEmail);
+  }
+  const seller = normalizeParty(
+    value.seller,
+    toText(value.sellerName, "Seller"),
+  );
+  if (!seller.name || seller.name === "Seller") {
+    seller.name = toText(value.sellerName, seller.name || "Seller");
+  }
+  const listingRecord = asRecord(value.listing);
+
   return {
-    id: toText(value.id, `review_${index}`),
+    id: toText(value.id ?? value._id, `review_${index}`),
     orderId: value.orderId ? toText(value.orderId) : undefined,
-    reviewer: normalizeParty(value.reviewer ?? value.user ?? value.buyer),
-    seller: normalizeParty(value.seller),
-    listing: normalizeListingSummary(value.listing),
+    reviewer,
+    seller,
+    listing: normalizeListingSummary(
+      Object.keys(listingRecord).length > 0
+        ? {
+            ...listingRecord,
+            title:
+              listingRecord.title ??
+              listingRecord.name ??
+              value.listingTitle,
+            sellerName: listingRecord.sellerName ?? value.sellerName,
+          }
+        : { title: value.listingTitle, sellerName: value.sellerName },
+    ),
     rating: Math.max(1, Math.min(5, Math.round(toNumber(value.rating) || 1))),
     comment: toText(value.comment),
     createdAt: toText(value.createdAt, new Date(0).toISOString()),
@@ -576,47 +714,20 @@ function normalizeAdminReview(raw: unknown, index: number): AdminReview {
   };
 }
 
-const MONTH_FALLBACKS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-
-function normalizeMonthlyCounts(raw: unknown): AdminMonthlyCount[] {
-  if (!Array.isArray(raw)) return [];
-  return raw.map((entry, index) => {
-    if (typeof entry === "number") {
-      return {
-        month: MONTH_FALLBACKS[index] ?? `M${index + 1}`,
-        count: entry,
-      };
-    }
-    const item = asRecord(entry);
-    return {
-      month: toText(
-        item.month ?? item.label,
-        MONTH_FALLBACKS[index] ?? `M${index + 1}`,
-      ),
-      count: toNumber(item.count ?? item.value ?? item.total),
-    };
-  });
-}
-
-function normalizeMonthlyRevenue(raw: unknown): AdminMonthlyRevenue[] {
-  if (!Array.isArray(raw)) return [];
-  return raw.map((entry, index) => {
-    if (typeof entry === "number") {
-      return {
-        month: MONTH_FALLBACKS[index] ?? `M${index + 1}`,
-        amount: entry,
-      };
-    }
-    const item = asRecord(entry);
-    return {
-      month: toText(
-        item.month ?? item.label,
-        MONTH_FALLBACKS[index] ?? `M${index + 1}`,
-      ),
-      amount: toNumber(item.amount ?? item.revenue ?? item.value ?? item.total),
-    };
-  });
-}
+const MONTH_FALLBACKS = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec",
+];
 
 function normalizeApplicationTrend(raw: unknown): AdminApplicationTrend[] {
   if (!Array.isArray(raw)) return [];
@@ -635,6 +746,24 @@ function normalizeApplicationTrend(raw: unknown): AdminApplicationTrend[] {
   });
 }
 
+function normalizeMonthlyStats(raw: unknown): AdminMonthlyStat[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.map((entry, index) => {
+    const item = asRecord(entry);
+    return {
+      month: toText(
+        item.month ?? item.label,
+        MONTH_FALLBACKS[index] ?? `M${index + 1}`,
+      ),
+      listings: toNumber(
+        item.listings ?? item.listingCount ?? item.listing_count,
+      ),
+      orders: toNumber(item.orders ?? item.orderCount ?? item.order_count),
+      revenue: toNumber(item.revenue ?? item.amount),
+    };
+  });
+}
+
 function normalizeAdminStats(raw: unknown): AdminStats {
   const record = asRecord(raw);
   const sellers = asRecord(record.totalSellers);
@@ -642,7 +771,9 @@ function normalizeAdminStats(raw: unknown): AdminStats {
   const active = toNumber(listings.active);
   const pending = toNumber(listings.pending);
   const sold = toNumber(listings.sold);
-  const totalListings = toNumber(listings.total) || active + pending + sold;
+  const rejected = toNumber(listings.rejected);
+  const totalListings =
+    toNumber(listings.total) || active + pending + sold + rejected;
 
   const topCategories = Array.isArray(record.topCategories)
     ? record.topCategories.map((entry) => {
@@ -664,234 +795,119 @@ function normalizeAdminStats(raw: unknown): AdminStats {
       active,
       pending,
       sold,
+      rejected,
       total: totalListings,
     },
     totalOrders: toNumber(record.totalOrders),
     totalRevenue: toNumber(record.totalRevenue),
-    monthlyListings: normalizeMonthlyCounts(record.monthlyListings),
-    monthlyOrders: normalizeMonthlyCounts(record.monthlyOrders),
-    monthlyRevenue: normalizeMonthlyRevenue(record.monthlyRevenue),
+    monthly: normalizeMonthlyStats(record.monthly),
     topCategories,
     pendingSellerApplications: toNumber(record.pendingSellerApplications),
     applicationTrend: normalizeApplicationTrend(record.applicationTrend),
   };
 }
 
-function findMockUser(id: string): AdminUser {
-  const user = MOCK_ADMIN_USERS.find((item) => item.id === id);
-  if (!user) {
-    throw new ApiError(
-      "We couldn't find that user. They may have been removed.",
-      404,
-      { code: "USER_NOT_FOUND" },
-    );
-  }
-  return user;
-}
-
-function findMockCategory(id: string): AdminCategory {
-  const category = MOCK_ADMIN_CATEGORIES.find((item) => item.id === id);
-  if (!category) {
-    throw new ApiError(
-      "We couldn't find that category. It may have been removed.",
-      404,
-      { code: "CATEGORY_NOT_FOUND" },
-    );
-  }
-  return category;
-}
-
-function findMockOrder(id: string): AdminOrder {
-  const order = MOCK_ADMIN_ORDERS.find((item) => item.id === id);
-  if (!order) {
-    throw new ApiError(
-      "We couldn't find that order. It may have been removed.",
-      404,
-      { code: "ORDER_NOT_FOUND" },
-    );
-  }
-  return order;
-}
-
-function assertUniqueCategoryName(name: string, excludeId?: string) {
-  const normalized = name.trim().toLowerCase();
-  const duplicate = MOCK_ADMIN_CATEGORIES.some(
-    (category) =>
-      category.id !== excludeId &&
-      category.name.trim().toLowerCase() === normalized,
-  );
-  if (duplicate) {
-    throw new ApiError(
-      `A category named “${name.trim()}” already exists. Choose a different name.`,
-      409,
-      { code: "CATEGORY_NAME_TAKEN" },
-    );
-  }
-}
-
 export async function getAdminStats(): Promise<ServiceResult<AdminStats>> {
-  return withMock(
-    async () => normalizeAdminStats(await apiFetch<unknown>("/stats/admin")),
-    () => clone(buildMockAdminStats()),
-  );
+  return {
+    data: normalizeAdminStats(await apiFetch<unknown>("/stats/admin")),
+  };
 }
 
 export async function getAdminUsers({
   search = "",
+  role = "all",
+  banned = false,
   page = 1,
-  limit = 8,
+  limit = 10,
 }: AdminUsersQuery = {}): Promise<ServiceResult<PaginatedAdminUsers>> {
   const query = new URLSearchParams();
   query.set("page", String(page));
   query.set("limit", String(limit));
   if (search.trim()) query.set("search", search.trim());
+  if (role !== "all") query.set("role", role);
+  if (banned) query.set("banned", "true");
 
-  return withMock(
-    async () => {
-      const raw = await apiFetch<unknown>(
-        `/admin/users?${query.toString()}`,
-      );
-      const { items, pagination } = extractPaginated(
-        raw,
-        ["users"],
-        page,
-        limit,
-      );
-      return {
-        data: items.map(normalizeAdminUser),
-        pagination,
-      };
-    },
-    () => {
-      refreshMockAdminDerived();
-      const needle = search.trim().toLowerCase();
-      const filtered = MOCK_ADMIN_USERS.filter((user) => {
-        if (!needle) return true;
-        return [user.id, user.name, user.email, user.role]
-          .join(" ")
-          .toLowerCase()
-          .includes(needle);
-      })
-        .slice()
-        .sort((a, b) => b.joinedAt.localeCompare(a.joinedAt));
-
-      return clone(paginateMock(filtered, page, limit));
-    },
+  const raw = await apiFetch<unknown>(`/admin/users?${query.toString()}`, {
+    rawEnvelope: true,
+  });
+  const { items, pagination } = extractPaginated(
+    raw,
+    ["users"],
+    page,
+    limit,
   );
+
+  return {
+    data: {
+      data: items.map(normalizeAdminUser),
+      pagination,
+    },
+  };
+}
+
+export async function getAdminUserDetail(
+  id: string,
+): Promise<ServiceResult<AdminUserDetail>> {
+  const raw = await apiFetch<unknown>(
+    `/admin/users/${encodeURIComponent(id)}`,
+    { rawEnvelope: true },
+  );
+  const payload = asRecord(raw);
+  const inner = asRecord(payload.data ?? payload);
+  const userRecord = asRecord(inner.user ?? inner);
+  const ordersRaw = Array.isArray(inner.orders) ? inner.orders : [];
+
+  return {
+    data: {
+      user: normalizeAdminUser(userRecord, 0),
+      orders: ordersRaw.map(normalizeAdminUserOrder),
+    },
+  };
+}
+
+async function adminUserAction(
+  id: string,
+  action: "ban" | "unban" | "promote",
+  fallbackMessage: string,
+): Promise<ServiceResult<AdminUser | null>> {
+  const raw = await apiFetch<unknown>(
+    `/admin/users/${encodeURIComponent(id)}/${action}`,
+    { method: "PATCH", rawEnvelope: true },
+  );
+  const payload = asRecord(raw);
+  const dataRecord = asRecord(payload.data);
+  const candidate = asRecord(
+    dataRecord.user ??
+      (Object.keys(dataRecord).length > 0 ? dataRecord : null) ??
+      payload.user,
+  );
+  const user =
+    Object.keys(candidate).length > 0
+      ? normalizeAdminUser(candidate, 0)
+      : null;
+
+  return {
+    data: user,
+    message: readEnvelopeMessage(raw, fallbackMessage),
+  };
 }
 
 export async function banAdminUser(
   id: string,
 ): Promise<ServiceResult<AdminUser | null>> {
-  return withMock(
-    async () => {
-      const raw = await apiFetch<unknown>(
-        `/admin/users/${encodeURIComponent(id)}/ban`,
-        { method: "PATCH" },
-      );
-      return raw ? normalizeAdminUser(raw, 0) : null;
-    },
-    () => {
-      const user = findMockUser(id);
-      if (user.role === "admin") {
-        throw new ApiError(
-          "Admin accounts can't be banned from the user list.",
-          403,
-          { code: "CANNOT_BAN_ADMIN" },
-        );
-      }
-      user.isBanned = true;
-      return clone(user);
-    },
-  );
+  return adminUserAction(id, "ban", "User banned");
 }
 
 export async function unbanAdminUser(
   id: string,
 ): Promise<ServiceResult<AdminUser | null>> {
-  return withMock(
-    async () => {
-      const raw = await apiFetch<unknown>(
-        `/admin/users/${encodeURIComponent(id)}/unban`,
-        { method: "PATCH" },
-      );
-      return raw ? normalizeAdminUser(raw, 0) : null;
-    },
-    () => {
-      const user = findMockUser(id);
-      user.isBanned = false;
-      return clone(user);
-    },
-  );
+  return adminUserAction(id, "unban", "User unbanned");
 }
 
 export async function promoteAdminUser(
   id: string,
 ): Promise<ServiceResult<AdminUser | null>> {
-  return withMock(
-    async () => {
-      const raw = await apiFetch<unknown>(
-        `/admin/users/${encodeURIComponent(id)}/promote`,
-        { method: "PATCH" },
-      );
-      return raw ? normalizeAdminUser(raw, 0) : null;
-    },
-    () => {
-      const user = findMockUser(id);
-      if (user.role === "admin") {
-        throw new ApiError(
-          "This account already has administrator access.",
-          400,
-          { code: "ALREADY_ADMIN" },
-        );
-      }
-      if (user.role === "seller") {
-        throw new ApiError(
-          "This user is already a seller.",
-          409,
-          { code: "ALREADY_SELLER" },
-        );
-      }
-
-      const now = new Date().toISOString();
-      user.role = "seller";
-      user.sellerStatus = "approved";
-
-      const existingSeller = MOCK_ADMIN_SELLERS.find(
-        (seller) => seller.userId === user.id || seller.email === user.email,
-      );
-      if (existingSeller) {
-        existingSeller.status = "approved";
-        existingSeller.rejectionReason = null;
-        existingSeller.approvedAt = now;
-        existingSeller.suspendedAt = null;
-      } else {
-        MOCK_ADMIN_SELLERS.push({
-          id: nextMockSellerId(),
-          userId: user.id,
-          name: user.name,
-          businessName: `${user.name.split(" ")[0] ?? user.name}'s Store`,
-          businessDescription:
-            "Seller account promoted directly by a marketplace administrator.",
-          email: user.email,
-          phone: user.phone,
-          image: user.image ?? null,
-          documentUrl: "",
-          status: "approved",
-          submittedAt: now,
-          approvedAt: now,
-          listingCount: 0,
-          sales: 0,
-          revenue: 0,
-          listings: [],
-          recentSales: [],
-        });
-      }
-
-      refreshMockAdminDerived();
-      return clone(user);
-    },
-  );
+  return adminUserAction(id, "promote", "User promoted to seller");
 }
 
 export async function getSellers(
@@ -1023,16 +1039,21 @@ export async function getAdminListingCategories(): Promise<
 export async function getAdminCategories(): Promise<
   ServiceResult<AdminCategory[]>
 > {
-  return withMock(
-    async () => {
-      const raw = await apiFetch<unknown>("/admin/categories");
-      return extractList(raw, ["categories"]).map(normalizeAdminCategory);
-    },
-    () => {
-      refreshMockAdminDerived();
-      return clone(MOCK_ADMIN_CATEGORIES);
-    },
-  );
+  const raw = await apiFetch<unknown>("/admin/categories", {
+    rawEnvelope: true,
+  });
+  return {
+    data: extractList(raw, ["categories"]).map(normalizeAdminCategory),
+  };
+}
+
+function unwrapCategoryPayload(raw: unknown): unknown {
+  const payload = asRecord(raw);
+  const data = payload.data;
+  if (data && typeof data === "object" && !Array.isArray(data)) {
+    return asRecord(data).category ?? data;
+  }
+  return data ?? raw;
 }
 
 export async function createAdminCategory(
@@ -1045,113 +1066,60 @@ export async function createAdminCategory(
     });
   }
 
-  return withMock(
-    async () => {
-      const raw = await apiFetch<unknown>("/admin/categories", {
-        method: "POST",
-        body: { ...input, name },
-      });
-      return normalizeAdminCategory(raw, 0);
-    },
-    () => {
-      assertUniqueCategoryName(name);
-      const now = new Date().toISOString();
-      const category: AdminCategory = {
-        id: `cat_mock_${Date.now()}`,
-        name,
-        description: input.description.trim(),
-        image: input.image?.trim() || null,
-        isActive: input.isActive,
-        listingCount: 0,
-        createdAt: now,
-        updatedAt: now,
-      };
-      MOCK_ADMIN_CATEGORIES.push(category);
-      return clone(category);
-    },
-  );
+  const raw = await apiFetch<unknown>("/admin/categories", {
+    method: "POST",
+    body: { ...input, name },
+    rawEnvelope: true,
+  });
+  return {
+    data: normalizeAdminCategory(unwrapCategoryPayload(raw), 0),
+    message: readEnvelopeMessage(raw, "Category created"),
+  };
 }
 
 export async function updateAdminCategory(
   id: string,
-  input: AdminCategoryInput,
+  input: AdminCategoryUpdateInput,
 ): Promise<ServiceResult<AdminCategory>> {
-  const name = input.name.trim();
-  if (!name) {
-    throw new ApiError("Category name is required.", 400, {
-      code: "CATEGORY_NAME_REQUIRED",
-    });
+  const body: Record<string, unknown> = { ...input };
+  if (typeof input.name === "string") {
+    const name = input.name.trim();
+    if (!name) {
+      throw new ApiError("Category name is required.", 400, {
+        code: "CATEGORY_NAME_REQUIRED",
+      });
+    }
+    body.name = name;
+  }
+  if (typeof input.description === "string") {
+    body.description = input.description.trim();
   }
 
-  return withMock(
-    async () => {
-      const raw = await apiFetch<unknown>(
-        `/admin/categories/${encodeURIComponent(id)}`,
-        {
-          method: "PATCH",
-          body: { ...input, name },
-        },
-      );
-      return normalizeAdminCategory(raw, 0);
-    },
-    () => {
-      const category = findMockCategory(id);
-      assertUniqueCategoryName(name, id);
-      const previousName = category.name;
-      category.name = name;
-      category.description = input.description.trim();
-      category.image = input.image?.trim() || null;
-      category.isActive = input.isActive;
-      category.updatedAt = new Date().toISOString();
-
-      if (previousName !== name) {
-        for (const listing of MOCK_ADMIN_LISTINGS) {
-          if (listing.category === previousName) listing.category = name;
-        }
-        for (const seller of MOCK_ADMIN_SELLERS) {
-          for (const listing of seller.listings) {
-            if (listing.category === previousName) listing.category = name;
-          }
-        }
-      }
-
-      refreshMockAdminDerived();
-      return clone(category);
+  const raw = await apiFetch<unknown>(
+    `/admin/categories/${encodeURIComponent(id)}`,
+    {
+      method: "PATCH",
+      body,
+      rawEnvelope: true,
     },
   );
+  return {
+    data: normalizeAdminCategory(unwrapCategoryPayload(raw), 0),
+    message: readEnvelopeMessage(raw, "Category updated"),
+  };
 }
 
 export async function deleteAdminCategory(
   id: string,
 ): Promise<ServiceResult<null>> {
-  return withMock(
-    async () => {
-      await apiFetch<unknown>(
-        `/admin/categories/${encodeURIComponent(id)}`,
-        { method: "DELETE" },
-      );
-      return null;
-    },
-    () => {
-      const category = findMockCategory(id);
-      const count = MOCK_ADMIN_LISTINGS.filter(
-        (listing) => listing.category === category.name,
-      ).length;
-      if (count > 0) {
-        throw new ApiError(
-          `“${category.name}” has ${count} listing${count === 1 ? "" : "s"}. Reassign or remove those listings before deleting this category.`,
-          409,
-          { code: "CATEGORY_HAS_LISTINGS" },
-        );
-      }
-
-      const index = MOCK_ADMIN_CATEGORIES.findIndex(
-        (item) => item.id === category.id,
-      );
-      if (index !== -1) MOCK_ADMIN_CATEGORIES.splice(index, 1);
-      return null;
-    },
+  const raw = await apiFetch<unknown>(
+    `/admin/categories/${encodeURIComponent(id)}`,
+    { method: "DELETE", rawEnvelope: true },
   );
+  return {
+    data: null,
+    message: readEnvelopeMessage(raw, "Category deleted"),
+  };
 }
 
 export async function getAdminOrders({
@@ -1161,7 +1129,7 @@ export async function getAdminOrders({
   from = "",
   to = "",
   page = 1,
-  limit = 8,
+  limit = 10,
 }: AdminOrdersQuery = {}): Promise<ServiceResult<PaginatedAdminOrders>> {
   const query = new URLSearchParams();
   query.set("page", String(page));
@@ -1172,141 +1140,153 @@ export async function getAdminOrders({
   if (from.trim()) query.set("from", from.trim());
   if (to.trim()) query.set("to", to.trim());
 
-  return withMock(
-    async () => {
-      const raw = await apiFetch<unknown>(
-        `/admin/orders?${query.toString()}`,
-      );
-      const { items, pagination } = extractPaginated(
-        raw,
-        ["orders"],
-        page,
-        limit,
-      );
-      return {
-        data: items.map(normalizeAdminOrder),
-        pagination,
-      };
-    },
-    () => {
-      const needle = search.trim().toLowerCase();
-      const filtered = MOCK_ADMIN_ORDERS.filter((order) => {
-        if (status !== "all" && order.orderStatus !== status) return false;
-        if (
-          paymentStatus !== "all" &&
-          order.paymentStatus !== paymentStatus
-        ) {
-          return false;
-        }
-
-        const date = order.createdAt.slice(0, 10);
-        if (from && date < from) return false;
-        if (to && date > to) return false;
-
-        if (!needle) return true;
-        const haystack = [
-          order.id,
-          order.orderNumber ?? "",
-          order.buyer.name,
-          order.buyer.email ?? "",
-          order.seller.name,
-          order.seller.businessName ?? "",
-          order.listing.title,
-        ]
-          .join(" ")
-          .toLowerCase();
-        return haystack.includes(needle);
-      })
-        .slice()
-        .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-
-      return clone(paginateMock(filtered, page, limit));
-    },
+  const raw = await apiFetch<unknown>(`/admin/orders?${query.toString()}`, {
+    rawEnvelope: true,
+  });
+  const { items, pagination } = extractPaginated(
+    raw,
+    ["orders"],
+    page,
+    limit,
   );
+
+  return {
+    data: {
+      data: items.map(normalizeAdminOrder),
+      pagination,
+    },
+  };
+}
+
+export async function getAdminOrderDetail(
+  id: string,
+): Promise<ServiceResult<AdminOrderDetail>> {
+  const raw = await apiFetch<unknown>(`/orders/${encodeURIComponent(id)}`, {
+    rawEnvelope: true,
+  });
+  const payload = asRecord(raw);
+  const inner = asRecord(payload.data ?? payload);
+  const order = normalizeAdminOrder(inner, 0);
+  const paymentsRaw = Array.isArray(inner.payments) ? inner.payments : [];
+
+  return {
+    data: {
+      ...order,
+      id: order.id || id,
+      payments: paymentsRaw.map(normalizeOrderPayment),
+    },
+  };
 }
 
 export async function refundAdminOrder(
   id: string,
 ): Promise<ServiceResult<AdminOrder | null>> {
-  return withMock(
-    async () => {
-      const raw = await apiFetch<unknown>(
-        `/admin/orders/${encodeURIComponent(id)}/refund`,
-        { method: "PATCH" },
-      );
-      return raw ? normalizeAdminOrder(raw, 0) : null;
-    },
-    () => {
-      const order = findMockOrder(id);
-      if (order.paymentStatus === "refunded") {
-        throw new ApiError(
-          "This order has already been refunded.",
-          409,
-          { code: "ORDER_ALREADY_REFUNDED" },
-        );
-      }
-
-      const now = new Date().toISOString();
-      order.paymentStatus = "refunded";
-      order.refundRequested = false;
-      order.refundedAt = now;
-      order.updatedAt = now;
-
-      const transaction = MOCK_ADMIN_TRANSACTIONS.find(
-        (item) => item.orderId === order.id,
-      );
-      if (transaction) transaction.status = "refunded";
-
-      return clone(order);
-    },
+  const raw = await apiFetch<unknown>(
+    `/admin/orders/${encodeURIComponent(id)}/refund`,
+    { method: "PATCH", rawEnvelope: true },
   );
+  const payload = asRecord(raw);
+  const inner = payload.data;
+  const candidate =
+    inner && typeof inner === "object" && !Array.isArray(inner)
+      ? asRecord(asRecord(inner).order ?? inner)
+      : {};
+  const order =
+    Object.keys(candidate).length > 0
+      ? normalizeAdminOrder(candidate, 0)
+      : null;
+  return {
+    data: order,
+    message: readEnvelopeMessage(raw, "Refund processed"),
+  };
 }
 
-export async function getAdminTransactions(): Promise<
-  ServiceResult<AdminTransaction[]>
-> {
-  return withMock(
-    async () => {
-      const raw = await apiFetch<unknown>("/admin/transactions");
-      return extractList(raw, ["transactions"]).map(normalizeAdminTransaction);
-    },
-    () => clone(MOCK_ADMIN_TRANSACTIONS),
+async function getPaymentsPage(
+  path: string,
+  {
+    page = 1,
+    limit = 10,
+    status = "all",
+  }: AdminTransactionsQuery = {},
+): Promise<ServiceResult<PaginatedAdminTransactions>> {
+  const query = new URLSearchParams();
+  query.set("page", String(page));
+  query.set("limit", String(limit));
+  if (status !== "all") query.set("status", status);
+
+  const raw = await apiFetch<unknown>(`${path}?${query.toString()}`, {
+    rawEnvelope: true,
+  });
+  const { items, pagination } = extractPaginated(
+    raw,
+    ["payments", "transactions"],
+    page,
+    limit,
   );
+
+  return {
+    data: {
+      data: items.map(normalizeAdminTransaction),
+      pagination,
+    },
+  };
 }
 
-export async function getAdminReviews(): Promise<
-  ServiceResult<AdminReview[]>
-> {
-  return withMock(
-    async () => {
-      const raw = await apiFetch<unknown>("/admin/reviews");
-      return extractList(raw, ["reviews"]).map(normalizeAdminReview);
-    },
-    () => clone(MOCK_ADMIN_REVIEWS),
+export async function getAdminTransactions(
+  query: AdminTransactionsQuery = {},
+): Promise<ServiceResult<PaginatedAdminTransactions>> {
+  return getPaymentsPage("/payments/all", query);
+}
+
+export async function getMyPayments(
+  query: AdminTransactionsQuery = {},
+): Promise<ServiceResult<PaginatedAdminTransactions>> {
+  return getPaymentsPage("/payments/my", query);
+}
+
+export async function getSellerPayments(
+  query: AdminTransactionsQuery = {},
+): Promise<ServiceResult<PaginatedAdminTransactions>> {
+  return getPaymentsPage("/payments/sales", query);
+}
+
+export async function getAdminReviews({
+  rating = "all",
+  page = 1,
+  limit = 10,
+}: AdminReviewsQuery = {}): Promise<ServiceResult<PaginatedAdminReviews>> {
+  const query = new URLSearchParams();
+  query.set("page", String(page));
+  query.set("limit", String(limit));
+  if (rating !== "all") query.set("rating", String(rating));
+
+  const raw = await apiFetch<unknown>(`/reviews?${query.toString()}`, {
+    rawEnvelope: true,
+  });
+  const { items, pagination } = extractPaginated(
+    raw,
+    ["reviews"],
+    page,
+    limit,
   );
+
+  return {
+    data: {
+      data: items.map(normalizeAdminReview),
+      pagination,
+    },
+  };
 }
 
 export async function deleteAdminReview(
   id: string,
 ): Promise<ServiceResult<null>> {
-  return withMock(
-    async () => {
-      await apiFetch<unknown>(`/admin/reviews/${encodeURIComponent(id)}`, {
-        method: "DELETE",
-      });
-      return null;
-    },
-    () => {
-      const index = MOCK_ADMIN_REVIEWS.findIndex((item) => item.id === id);
-      if (index === -1) {
-        throw new ApiError(
-          "We couldn't find that review. It may have already been removed.",
-          404,
-          { code: "REVIEW_NOT_FOUND" },
-        );
-      }
-      MOCK_ADMIN_REVIEWS.splice(index, 1);
-      return null;
-    },
+  const raw = await apiFetch<unknown>(
+    `/reviews/${encodeURIComponent(id)}`,
+    { method: "DELETE", rawEnvelope: true },
   );
+  return {
+    data: null,
+    message: readEnvelopeMessage(raw, "Review removed"),
+  };
 }

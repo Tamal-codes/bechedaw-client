@@ -12,14 +12,14 @@ import {
   Phone,
   RotateCcw,
   Save,
+  Store,
   UserRound,
 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
 import { toast } from "sonner";
-import DemoDataNotice from "@/components/dashboard/DemoDataNotice";
 import ErrorState from "@/components/dashboard/ErrorState";
-import { TextField } from "@/components/dashboard/FormField";
+import { TextAreaField, TextField } from "@/components/dashboard/FormField";
 import ImageUploadField from "@/components/dashboard/ImageUploadField";
 import PageHeader from "@/components/dashboard/PageHeader";
 import { Skeleton } from "@/components/dashboard/TableSkeleton";
@@ -29,21 +29,27 @@ import {
   primaryButtonClass,
   secondaryButtonClass,
 } from "@/components/dashboard/styles";
+import { authClient } from "@/lib/auth-client";
 import { normalizeRole, ROLE_LABEL } from "@/lib/dashboard-types";
 import { cn, formatDate } from "@/lib/format";
 import { getMyProfile, updateMyProfile } from "@/lib/services/user";
-import type { UserProfile } from "@/lib/types/user";
+import type { UpdateProfileInput, UserProfile } from "@/lib/types/user";
 
 const NAME_MIN = 2;
-const NAME_MAX = 60;
-const ADDRESS_MAX = 250;
-const BD_MOBILE_PATTERN = /^(?:\+?880|0)1[3-9]\d{8}$/;
+const NAME_MAX = 80;
+const ADDRESS_MAX = 200;
+const BUSINESS_NAME_MIN = 2;
+const BUSINESS_NAME_MAX = 80;
+const BUSINESS_DESCRIPTION_MAX = 1000;
+const BD_MOBILE_PATTERN = /^(?:\+8801|01)[3-9]\d{8}$/;
 
 type ProfileFormValues = {
   name: string;
   image: string;
   phone: string;
   address: string;
+  businessName: string;
+  businessDescription: string;
 };
 
 type ProfileFormErrors = Partial<Record<keyof ProfileFormValues, string>>;
@@ -52,16 +58,19 @@ function compactPhone(value: string): string {
   return value.replace(/[\s\-()]/g, "");
 }
 
-function isValidHttpUrl(value: string): boolean {
+function isValidHttpsUrl(value: string): boolean {
   try {
     const url = new URL(value);
-    return url.protocol === "http:" || url.protocol === "https:";
+    return url.protocol === "https:";
   } catch {
     return false;
   }
 }
 
-function validateProfileForm(values: ProfileFormValues): ProfileFormErrors {
+function validateProfileForm(
+  values: ProfileFormValues,
+  isSeller: boolean,
+): ProfileFormErrors {
   const errors: ProfileFormErrors = {};
 
   const name = values.name.trim();
@@ -74,7 +83,7 @@ function validateProfileForm(values: ProfileFormValues): ProfileFormErrors {
   }
 
   const image = values.image.trim();
-  if (image && !isValidHttpUrl(image)) {
+  if (image && !isValidHttpsUrl(image)) {
     errors.image =
       "We couldn't use that photo link. Upload the image again and try saving.";
   }
@@ -82,12 +91,28 @@ function validateProfileForm(values: ProfileFormValues): ProfileFormErrors {
   const phone = compactPhone(values.phone);
   if (phone && !BD_MOBILE_PATTERN.test(phone)) {
     errors.phone =
-      "Enter a valid Bangladeshi mobile number, like 01712-345678 or +8801712345678.";
+      "Enter a valid Bangladeshi mobile number, like 01712345678 or +8801712345678.";
   }
 
   const address = values.address.trim();
   if (address.length > ADDRESS_MAX) {
     errors.address = `Keep your address to ${ADDRESS_MAX} characters or fewer.`;
+  }
+
+  if (isSeller) {
+    const businessName = values.businessName.trim();
+    if (businessName) {
+      if (businessName.length < BUSINESS_NAME_MIN) {
+        errors.businessName = `Your business name must be at least ${BUSINESS_NAME_MIN} characters.`;
+      } else if (businessName.length > BUSINESS_NAME_MAX) {
+        errors.businessName = `Keep your business name to ${BUSINESS_NAME_MAX} characters or fewer.`;
+      }
+    }
+
+    const businessDescription = values.businessDescription.trim();
+    if (businessDescription.length > BUSINESS_DESCRIPTION_MAX) {
+      errors.businessDescription = `Keep your business description to ${BUSINESS_DESCRIPTION_MAX} characters or fewer.`;
+    }
   }
 
   return errors;
@@ -159,25 +184,26 @@ function ProfileSkeleton() {
   );
 }
 
-function ProfileContent({
-  profile,
-  isMock,
-}: {
-  profile: UserProfile;
-  isMock: boolean;
-}) {
+function ProfileContent({ profile }: { profile: UserProfile }) {
   const router = useRouter();
   const [savedProfile, setSavedProfile] = useState<UserProfile>(profile);
   const [name, setName] = useState(profile.name ?? "");
   const [image, setImage] = useState(profile.image ?? "");
   const [phone, setPhone] = useState(profile.phone ?? "");
   const [address, setAddress] = useState(profile.address ?? "");
+  const [businessName, setBusinessName] = useState(
+    profile.businessName ?? "",
+  );
+  const [businessDescription, setBusinessDescription] = useState(
+    profile.businessDescription ?? "",
+  );
   const [errors, setErrors] = useState<ProfileFormErrors>({});
   const [formError, setFormError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
 
   const role = normalizeRole(savedProfile.role);
+  const isSeller = role === "seller";
   const roleLabel = ROLE_LABEL[role];
   const email = savedProfile.email || profile.email;
   const busy = saving || uploading;
@@ -186,7 +212,10 @@ function ProfileContent({
     name !== (savedProfile.name ?? "") ||
     image !== (savedProfile.image ?? "") ||
     phone !== (savedProfile.phone ?? "") ||
-    address !== (savedProfile.address ?? "");
+    address !== (savedProfile.address ?? "") ||
+    (isSeller &&
+      (businessName !== (savedProfile.businessName ?? "") ||
+        businessDescription !== (savedProfile.businessDescription ?? "")));
 
   const footerNote = uploading
     ? "Uploading your photo…"
@@ -209,6 +238,8 @@ function ProfileContent({
     setImage(savedProfile.image ?? "");
     setPhone(savedProfile.phone ?? "");
     setAddress(savedProfile.address ?? "");
+    setBusinessName(savedProfile.businessName ?? "");
+    setBusinessDescription(savedProfile.businessDescription ?? "");
     setErrors({});
     setFormError(null);
   }
@@ -217,15 +248,17 @@ function ProfileContent({
     event.preventDefault();
     if (busy) return;
 
-    const values: ProfileFormValues = { name, image, phone, address };
-    const nextErrors = validateProfileForm(values);
+    const values: ProfileFormValues = {
+      name,
+      image,
+      phone,
+      address,
+      businessName: isSeller ? businessName : "",
+      businessDescription: isSeller ? businessDescription : "",
+    };
+    const nextErrors = validateProfileForm(values, isSeller);
     setErrors(nextErrors);
-    if (
-      nextErrors.name ||
-      nextErrors.image ||
-      nextErrors.phone ||
-      nextErrors.address
-    ) {
+    if (Object.values(nextErrors).some(Boolean)) {
       setFormError(null);
       return;
     }
@@ -234,16 +267,24 @@ function ProfileContent({
     const nextImage = image.trim();
     const nextPhone = phone.trim();
     const nextAddress = address.trim();
+    const nextBusinessName = businessName.trim();
+    const nextBusinessDescription = businessDescription.trim();
+
+    const payload: UpdateProfileInput = {
+      name: nextName,
+      image: nextImage,
+      phone: nextPhone,
+      address: nextAddress,
+    };
+    if (isSeller) {
+      payload.businessName = nextBusinessName;
+      payload.businessDescription = nextBusinessDescription;
+    }
 
     setSaving(true);
     setFormError(null);
     try {
-      const response = await updateMyProfile({
-        name: nextName,
-        image: nextImage,
-        phone: nextPhone,
-        address: nextAddress,
-      });
+      await updateMyProfile(payload);
 
       setSavedProfile((previous) => ({
         ...previous,
@@ -251,20 +292,33 @@ function ProfileContent({
         image: nextImage || null,
         phone: nextPhone,
         address: nextAddress,
+        ...(isSeller
+          ? {
+              businessName: nextBusinessName,
+              businessDescription: nextBusinessDescription,
+            }
+          : {}),
       }));
       setName(nextName);
       setImage(nextImage);
       setPhone(nextPhone);
       setAddress(nextAddress);
-
-      toast.success(
-        response.isMock
-          ? "Profile saved in this preview — connect the API to persist it."
-          : "Your profile has been updated.",
-      );
-      if (!response.isMock) {
-        router.refresh();
+      if (isSeller) {
+        setBusinessName(nextBusinessName);
+        setBusinessDescription(nextBusinessDescription);
       }
+
+      toast.success("Your profile has been updated.");
+
+      try {
+        await authClient.getSession({
+          query: { disableCookieCache: true },
+          fetchOptions: { cache: "no-store" },
+        });
+      } catch {
+        // Non-fatal: router.refresh below still re-reads the server session.
+      }
+      router.refresh();
     } catch (caught) {
       const message =
         caught instanceof Error && caught.message
@@ -278,280 +332,345 @@ function ProfileContent({
   }
 
   return (
-    <>
-      <DemoDataNotice
-        show={isMock}
-        message="Preview data — the profile API isn't connected yet, so these details combine sample data from src/lib/mock with your signed-in account. Saving updates this preview only."
-      />
+    <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,0.85fr)_minmax(0,1.5fr)] xl:gap-6">
+      {/* Profile card */}
+      <section className={cn(panelClass, "overflow-hidden")}>
+        <div className="relative h-28 overflow-hidden bg-gradient-to-r from-brand-600 via-brand-500 to-sky-400">
+          <div
+            aria-hidden="true"
+            className="absolute inset-0 bg-dot-grid opacity-30"
+          />
+          <div
+            aria-hidden="true"
+            className="absolute -right-8 -top-10 size-36 rounded-full bg-white/20 blur-2xl"
+          />
+          <div
+            aria-hidden="true"
+            className="absolute -bottom-12 left-10 size-28 rounded-full bg-brand-300/40 blur-2xl"
+          />
+        </div>
 
-      <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,0.85fr)_minmax(0,1.5fr)] xl:gap-6">
-        {/* Profile card */}
-        <section className={cn(panelClass, "overflow-hidden")}>
-          <div className="relative h-28 overflow-hidden bg-gradient-to-r from-brand-600 via-brand-500 to-sky-400">
-            <div
-              aria-hidden="true"
-              className="absolute inset-0 bg-dot-grid opacity-30"
+        <div className="relative px-5 pb-6 sm:px-6">
+          <div className="-mt-12 flex items-end justify-between gap-3">
+            <UserAvatar
+              name={savedProfile.name || "Bechedaw member"}
+              image={savedProfile.image}
+              size="xl"
+              className="bg-brand-600 text-2xl shadow-lg"
             />
-            <div
-              aria-hidden="true"
-              className="absolute -right-8 -top-10 size-36 rounded-full bg-white/20 blur-2xl"
-            />
-            <div
-              aria-hidden="true"
-              className="absolute -bottom-12 left-10 size-28 rounded-full bg-brand-300/40 blur-2xl"
-            />
+            <span className="mb-1 inline-flex shrink-0 items-center gap-1.5 rounded-full bg-brand-50 px-3 py-1.5 text-[11px] font-semibold text-brand-700 ring-1 ring-brand-100">
+              <BadgeCheck className="size-3.5" aria-hidden="true" />
+              {roleLabel} account
+            </span>
           </div>
 
-          <div className="relative px-5 pb-6 sm:px-6">
-            <div className="-mt-12 flex items-end justify-between gap-3">
-              <UserAvatar
-                name={savedProfile.name || "Bechedaw member"}
-                image={savedProfile.image}
-                size="xl"
-                className="bg-brand-600 text-2xl shadow-lg"
-              />
-              <span className="mb-1 inline-flex shrink-0 items-center gap-1.5 rounded-full bg-brand-50 px-3 py-1.5 text-[11px] font-semibold text-brand-700 ring-1 ring-brand-100">
-                <BadgeCheck className="size-3.5" aria-hidden="true" />
-                {roleLabel} account
+          <h2 className="mt-4 break-words text-xl font-semibold tracking-[-0.03em] text-ink">
+            {savedProfile.name || "Bechedaw member"}
+          </h2>
+          <p className="mt-0.5 break-all text-sm text-slate-500">{email}</p>
+
+          <dl className="mt-5 space-y-4 border-t border-slate-100 pt-5">
+            <div className="flex items-start gap-3">
+              <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-brand-50 text-brand-600 ring-1 ring-brand-100">
+                <Phone className="size-4" aria-hidden="true" />
               </span>
+              <div className="min-w-0">
+                <dt className="text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-400">
+                  Phone
+                </dt>
+                <dd className="mt-0.5 break-words text-sm text-slate-700">
+                  {savedProfile.phone?.trim() ? (
+                    savedProfile.phone
+                  ) : (
+                    <span className="text-slate-400">Not added yet</span>
+                  )}
+                </dd>
+              </div>
             </div>
 
-            <h2 className="mt-4 break-words text-xl font-semibold tracking-[-0.03em] text-ink">
-              {savedProfile.name || "Bechedaw member"}
-            </h2>
-            <p className="mt-0.5 break-all text-sm text-slate-500">{email}</p>
+            <div className="flex items-start gap-3">
+              <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-brand-50 text-brand-600 ring-1 ring-brand-100">
+                <MapPin className="size-4" aria-hidden="true" />
+              </span>
+              <div className="min-w-0">
+                <dt className="text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-400">
+                  Delivery address
+                </dt>
+                <dd className="mt-0.5 break-words text-sm leading-relaxed text-slate-700">
+                  {savedProfile.address?.trim() ? (
+                    savedProfile.address
+                  ) : (
+                    <span className="text-slate-400">Not added yet</span>
+                  )}
+                </dd>
+              </div>
+            </div>
 
-            <dl className="mt-5 space-y-4 border-t border-slate-100 pt-5">
+            {isSeller ? (
               <div className="flex items-start gap-3">
                 <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-brand-50 text-brand-600 ring-1 ring-brand-100">
-                  <Phone className="size-4" aria-hidden="true" />
+                  <Store className="size-4" aria-hidden="true" />
                 </span>
                 <div className="min-w-0">
                   <dt className="text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-400">
-                    Phone
+                    Storefront
                   </dt>
                   <dd className="mt-0.5 break-words text-sm text-slate-700">
-                    {savedProfile.phone?.trim() ? (
-                      savedProfile.phone
+                    {savedProfile.businessName?.trim() ? (
+                      savedProfile.businessName
                     ) : (
                       <span className="text-slate-400">Not added yet</span>
                     )}
                   </dd>
+                  {savedProfile.businessDescription?.trim() ? (
+                    <dd className="mt-1 break-words text-xs leading-relaxed text-slate-500">
+                      {savedProfile.businessDescription}
+                    </dd>
+                  ) : null}
                 </div>
               </div>
+            ) : null}
 
-              <div className="flex items-start gap-3">
-                <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-brand-50 text-brand-600 ring-1 ring-brand-100">
-                  <MapPin className="size-4" aria-hidden="true" />
-                </span>
-                <div className="min-w-0">
-                  <dt className="text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-400">
-                    Delivery address
-                  </dt>
-                  <dd className="mt-0.5 break-words text-sm leading-relaxed text-slate-700">
-                    {savedProfile.address?.trim() ? (
-                      savedProfile.address
-                    ) : (
-                      <span className="text-slate-400">Not added yet</span>
-                    )}
-                  </dd>
-                </div>
+            <div className="flex items-start gap-3">
+              <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-brand-50 text-brand-600 ring-1 ring-brand-100">
+                <CalendarDays className="size-4" aria-hidden="true" />
+              </span>
+              <div className="min-w-0">
+                <dt className="text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-400">
+                  Member since
+                </dt>
+                <dd className="mt-0.5 text-sm text-slate-700">
+                  {savedProfile.createdAt
+                    ? formatDate(savedProfile.createdAt)
+                    : "Recently joined"}
+                </dd>
               </div>
+            </div>
+          </dl>
 
-              <div className="flex items-start gap-3">
-                <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-brand-50 text-brand-600 ring-1 ring-brand-100">
-                  <CalendarDays className="size-4" aria-hidden="true" />
-                </span>
-                <div className="min-w-0">
-                  <dt className="text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-400">
-                    Member since
-                  </dt>
-                  <dd className="mt-0.5 text-sm text-slate-700">
-                    {savedProfile.createdAt
-                      ? formatDate(savedProfile.createdAt)
-                      : "Recently joined"}
-                  </dd>
-                </div>
-              </div>
-            </dl>
+          <p className="mt-5 rounded-2xl bg-slate-50/80 px-4 py-3 text-[11px] leading-relaxed text-slate-500 ring-1 ring-slate-100">
+            Your phone and delivery address are only shared with a seller after
+            you place an order with them.
+          </p>
+        </div>
+      </section>
 
-            <p className="mt-5 rounded-2xl bg-slate-50/80 px-4 py-3 text-[11px] leading-relaxed text-slate-500 ring-1 ring-slate-100">
-              Your phone and delivery address are only shared with a seller
-              after you place an order with them.
+      {/* Edit form */}
+      <form
+        noValidate
+        onSubmit={handleSubmit}
+        aria-busy={saving}
+        className={cn(panelClass, "p-5 sm:p-6")}
+      >
+        <div className="flex items-start gap-3">
+          <span className="grid size-11 shrink-0 place-items-center rounded-2xl bg-brand-50 text-brand-600 ring-1 ring-brand-100">
+            <Pencil className="size-5" aria-hidden="true" />
+          </span>
+          <div className="min-w-0">
+            <h2 className="text-base font-semibold tracking-[-0.02em] text-ink">
+              Personal information
+            </h2>
+            <p className="mt-1 text-xs leading-relaxed text-slate-500">
+              Update how your name, photo and contact details appear across
+              Bechedaw.com. Fields marked with an asterisk are required.
             </p>
           </div>
-        </section>
+        </div>
 
-        {/* Edit form */}
-        <form
-          noValidate
-          onSubmit={handleSubmit}
-          aria-busy={saving}
-          className={cn(panelClass, "p-5 sm:p-6")}
-        >
-          <div className="flex items-start gap-3">
-            <span className="grid size-11 shrink-0 place-items-center rounded-2xl bg-brand-50 text-brand-600 ring-1 ring-brand-100">
-              <Pencil className="size-5" aria-hidden="true" />
-            </span>
-            <div className="min-w-0">
-              <h2 className="text-base font-semibold tracking-[-0.02em] text-ink">
-                Personal information
-              </h2>
-              <p className="mt-1 text-xs leading-relaxed text-slate-500">
-                Update how your name, photo and contact details appear across
-                Bechedaw.com. Fields marked with an asterisk are required.
-              </p>
-            </div>
-          </div>
+        <div className="mt-6 space-y-5">
+          <ImageUploadField
+            id="profile-image"
+            label="Profile photo"
+            variant="avatar"
+            required={false}
+            value={image || null}
+            onChange={(url) => {
+              setImage(url);
+              clearError("image");
+            }}
+            error={errors.image}
+            hint="JPG, PNG or WebP up to 5 MB. A clear photo helps sellers recognise you."
+            disabled={saving}
+            onUploadingChange={setUploading}
+          />
 
-          <div className="mt-6 space-y-5">
-            <ImageUploadField
-              id="profile-image"
-              label="Profile photo"
-              variant="avatar"
-              required={false}
-              value={image || null}
-              onChange={(url) => {
-                setImage(url);
-                clearError("image");
+          <div className="grid gap-5 sm:grid-cols-2">
+            <TextField
+              id="profile-name"
+              label="Full name"
+              required
+              icon={UserRound}
+              value={name}
+              onChange={(event) => {
+                setName(event.target.value);
+                clearError("name");
               }}
-              error={errors.image}
-              hint="JPG, PNG or WebP up to 5 MB. A clear photo helps sellers recognise you."
+              placeholder="e.g. Ayesha Rahman"
+              autoComplete="name"
               disabled={saving}
-              onUploadingChange={setUploading}
+              error={errors.name}
+              hint="2 to 80 characters — shown on reviews and orders."
             />
 
-            <div className="grid gap-5 sm:grid-cols-2">
+            <TextField
+              id="profile-phone"
+              label="Phone number"
+              icon={Phone}
+              type="tel"
+              inputMode="tel"
+              value={phone}
+              onChange={(event) => {
+                setPhone(event.target.value);
+                clearError("phone");
+              }}
+              placeholder="01712345678"
+              autoComplete="tel"
+              disabled={saving}
+              error={errors.phone}
+              hint="Optional — like 01712345678 or +8801712345678."
+            />
+
+            <div className="sm:col-span-2">
               <TextField
-                id="profile-name"
-                label="Full name"
-                required
-                icon={UserRound}
-                value={name}
-                onChange={(event) => {
-                  setName(event.target.value);
-                  clearError("name");
-                }}
-                placeholder="e.g. Ayesha Rahman"
-                autoComplete="name"
-                disabled={saving}
-                error={errors.name}
-                hint="2 to 60 characters — shown on reviews and orders."
+                id="profile-email"
+                label="Email address"
+                icon={Mail}
+                type="email"
+                value={email}
+                readOnly
+                trailing={<Lock className="size-4" aria-hidden="true" />}
+                hint="Used to sign in and receive order updates. It can't be changed here."
               />
+            </div>
 
+            <div className="sm:col-span-2">
               <TextField
-                id="profile-phone"
-                label="Phone number"
-                icon={Phone}
-                type="tel"
-                inputMode="tel"
-                value={phone}
+                id="profile-address"
+                label="Delivery address"
+                icon={MapPin}
+                value={address}
                 onChange={(event) => {
-                  setPhone(event.target.value);
-                  clearError("phone");
+                  setAddress(event.target.value);
+                  clearError("address");
                 }}
-                placeholder="01712-345678"
-                autoComplete="tel"
+                placeholder="House, road, area, city"
+                autoComplete="street-address"
                 disabled={saving}
-                error={errors.phone}
-                hint="Optional — used for delivery updates."
+                error={errors.address}
+                hint="Optional — up to 200 characters. We use this to prefill delivery details at checkout."
               />
-
-              <div className="sm:col-span-2">
-                <TextField
-                  id="profile-email"
-                  label="Email address"
-                  icon={Mail}
-                  type="email"
-                  value={email}
-                  readOnly
-                  trailing={<Lock className="size-4" aria-hidden="true" />}
-                  hint="Used to sign in and receive order updates. It can't be changed here."
-                />
-              </div>
-
-              <div className="sm:col-span-2">
-                <TextField
-                  id="profile-address"
-                  label="Delivery address"
-                  icon={MapPin}
-                  value={address}
-                  onChange={(event) => {
-                    setAddress(event.target.value);
-                    clearError("address");
-                  }}
-                  placeholder="House, road, area, city"
-                  autoComplete="street-address"
-                  disabled={saving}
-                  error={errors.address}
-                  hint="Optional — up to 250 characters. We use this to prefill delivery details at checkout."
-                />
-              </div>
             </div>
           </div>
 
-          {formError ? (
-            <div
-              role="alert"
-              className="mt-5 flex items-start gap-2 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-medium leading-relaxed text-rose-700"
-            >
-              <AlertCircle
-                className="mt-0.5 size-4 shrink-0"
-                aria-hidden="true"
+          {isSeller ? (
+            <div className="space-y-5 border-t border-slate-100 pt-5">
+              <div className="flex items-start gap-3">
+                <span className="grid size-9 shrink-0 place-items-center rounded-2xl bg-brand-50 text-brand-600 ring-1 ring-brand-100">
+                  <Store className="size-4" aria-hidden="true" />
+                </span>
+                <div className="min-w-0">
+                  <h3 className="text-sm font-semibold tracking-[-0.01em] text-ink">
+                    Storefront details
+                  </h3>
+                  <p className="mt-0.5 text-xs leading-relaxed text-slate-500">
+                    Tell buyers about your storefront and what you sell.
+                  </p>
+                </div>
+              </div>
+
+              <TextField
+                id="profile-business-name"
+                label="Business name"
+                icon={Store}
+                value={businessName}
+                onChange={(event) => {
+                  setBusinessName(event.target.value);
+                  clearError("businessName");
+                }}
+                placeholder="e.g. Rewind Wardrobe"
+                disabled={saving}
+                error={errors.businessName}
+                hint="2 to 80 characters — shown on your storefront."
               />
-              {formError}
+
+              <TextAreaField
+                id="profile-business-description"
+                label="Business description"
+                value={businessDescription}
+                onChange={(event) => {
+                  setBusinessDescription(event.target.value);
+                  clearError("businessDescription");
+                }}
+                placeholder="Describe your storefront, the items you sell and how you source them."
+                rows={4}
+                disabled={saving}
+                error={errors.businessDescription}
+                hint="Optional — up to 1,000 characters."
+              />
             </div>
           ) : null}
+        </div>
 
-          <div className="mt-6 flex flex-col-reverse gap-3 border-t border-slate-100 pt-5 sm:flex-row sm:items-center sm:justify-between">
-            <p
-              aria-live="polite"
-              className={cn(
-                "text-[11px] leading-relaxed",
-                hasChanges && !saving
-                  ? "font-medium text-amber-600"
-                  : "text-slate-400",
-              )}
-            >
-              {footerNote}
-            </p>
-            <div className="flex flex-col gap-2.5 sm:flex-row">
-              <button
-                type="button"
-                onClick={handleReset}
-                disabled={busy || !hasChanges}
-                className={cn(secondaryButtonClass, "w-full sm:w-auto")}
-              >
-                <RotateCcw className="size-4" aria-hidden="true" />
-                Reset
-              </button>
-              <button
-                type="submit"
-                disabled={busy || !hasChanges}
-                className={cn(primaryButtonClass, "w-full sm:w-auto")}
-              >
-                {saving ? (
-                  <LoaderCircle
-                    className="size-4 animate-spin"
-                    aria-hidden="true"
-                  />
-                ) : (
-                  <Save className="size-4" aria-hidden="true" />
-                )}
-                {saving ? "Saving changes…" : "Save changes"}
-              </button>
-            </div>
+        {formError ? (
+          <div
+            role="alert"
+            className="mt-5 flex items-start gap-2 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-medium leading-relaxed text-rose-700"
+          >
+            <AlertCircle
+              className="mt-0.5 size-4 shrink-0"
+              aria-hidden="true"
+            />
+            {formError}
           </div>
-        </form>
-      </div>
-    </>
+        ) : null}
+
+        <div className="mt-6 flex flex-col-reverse gap-3 border-t border-slate-100 pt-5 sm:flex-row sm:items-center sm:justify-between">
+          <p
+            aria-live="polite"
+            className={cn(
+              "text-[11px] leading-relaxed",
+              hasChanges && !saving
+                ? "font-medium text-amber-600"
+                : "text-slate-400",
+            )}
+          >
+            {footerNote}
+          </p>
+          <div className="flex flex-col gap-2.5 sm:flex-row">
+            <button
+              type="button"
+              onClick={handleReset}
+              disabled={busy || !hasChanges}
+              className={cn(secondaryButtonClass, "w-full sm:w-auto")}
+            >
+              <RotateCcw className="size-4" aria-hidden="true" />
+              Reset
+            </button>
+            <button
+              type="submit"
+              disabled={busy || !hasChanges}
+              className={cn(primaryButtonClass, "w-full sm:w-auto")}
+            >
+              {saving ? (
+                <LoaderCircle
+                  className="size-4 animate-spin"
+                  aria-hidden="true"
+                />
+              ) : (
+                <Save className="size-4" aria-hidden="true" />
+              )}
+              {saving ? "Saving changes…" : "Save changes"}
+            </button>
+          </div>
+        </div>
+      </form>
+    </div>
   );
 }
 
 type ProfileResult = {
   key: string;
   profile: UserProfile;
-  isMock: boolean;
 };
 
 export default function UserProfileView({
@@ -588,10 +707,9 @@ export default function UserProfileView({
             ...response.data,
             name: response.data.name?.trim() || name,
             email: response.data.email?.trim() || email,
-            image: response.data.image ?? image ?? null,
+            image: response.data.image ?? null,
             role: response.data.role ?? role,
           },
-          isMock: response.isMock,
         });
         setError(null);
       })
@@ -633,11 +751,7 @@ export default function UserProfileView({
       ) : loading ? (
         <ProfileSkeleton />
       ) : current ? (
-        <ProfileContent
-          key={requestKey}
-          profile={current.profile}
-          isMock={current.isMock}
-        />
+        <ProfileContent key={requestKey} profile={current.profile} />
       ) : null}
     </div>
   );

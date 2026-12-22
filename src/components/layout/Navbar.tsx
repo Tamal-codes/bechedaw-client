@@ -3,7 +3,6 @@
 import { AnimatePresence, motion } from "framer-motion";
 import {
   ArrowUpRight,
-  Bell,
   BookOpen,
   Car,
   ChevronDown,
@@ -24,6 +23,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState, type ComponentType } from "react";
 import { Logo } from "@/components/ui/Logo";
+import NotificationBell from "@/components/notifications/NotificationBell";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -296,7 +296,7 @@ export default function Navbar() {
           label: "Profile Settings",
           href:
             user.role === "admin"
-              ? "/dashboard/admin"
+              ? "/dashboard/admin/profile"
               : user.role === "seller"
                 ? "/dashboard/seller/profile"
                 : "/dashboard/user/profile",
@@ -558,17 +558,10 @@ export default function Navbar() {
               </div>
             ) : user ? (
               <>
-                <Link
-                  href="/dashboard/notifications"
-                  aria-label="Notifications"
-                  className="relative hidden size-10 place-items-center rounded-full border border-slate-200 text-slate-600 transition hover:border-brand-200 hover:text-brand-700 sm:grid"
-                >
-                  <Bell className="size-[18px]" aria-hidden="true" />
-                  <span
-                    aria-hidden="true"
-                    className="absolute right-2.5 top-2.5 size-1.5 rounded-full bg-brand-600 ring-2 ring-white"
-                  />
-                </Link>
+                <NotificationBell
+                  className="hidden sm:block"
+                  buttonClassName="relative grid size-10 place-items-center rounded-full border border-slate-200 bg-white text-slate-500 transition hover:border-brand-200 hover:bg-brand-50 hover:text-brand-700 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-brand-100"
+                />
 
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>

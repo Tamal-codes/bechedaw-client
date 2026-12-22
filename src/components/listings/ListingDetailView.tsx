@@ -25,6 +25,7 @@ import {
 } from "@/components/dashboard/styles";
 import ListingDetailSkeleton from "@/components/listings/ListingDetailSkeleton";
 import ListingImage from "@/components/listings/ListingImage";
+import WishlistHeartButton from "@/components/listings/WishlistHeartButton";
 import { ApiError } from "@/lib/api";
 import { useSession } from "@/lib/auth-client";
 import { cn, formatBDT, formatDate } from "@/lib/format";
@@ -320,9 +321,26 @@ export default function ListingDetailView({ listingId }: ListingDetailViewProps)
                   ) : null}
                 </div>
 
-                <p className="mt-6 text-3xl font-semibold tracking-[-0.04em] text-brand-700 sm:text-4xl">
-                  {formatBDT(state.listing.price)}
-                </p>
+                <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
+                  <p className="text-3xl font-semibold tracking-[-0.04em] text-brand-700 sm:text-4xl">
+                    {formatBDT(state.listing.price)}
+                  </p>
+                  <WishlistHeartButton
+                    listingId={listingKey}
+                    listingTitle={state.listing.title}
+                    listingSnapshot={{
+                      title: state.listing.title,
+                      description: state.listing.description ?? undefined,
+                      images,
+                      image: mainImage,
+                      price: state.listing.price,
+                      condition: state.listing.condition ?? undefined,
+                      location: state.listing.location ?? undefined,
+                      categoryName: state.listing.categoryName ?? undefined,
+                    }}
+                    variant="inline"
+                  />
+                </div>
 
                 <div className="mt-6 border-t border-slate-100 pt-5">
                   <h2 className="text-[11px] font-semibold uppercase tracking-[0.16em] text-slate-500">

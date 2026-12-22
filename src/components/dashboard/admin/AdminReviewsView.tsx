@@ -12,11 +12,11 @@ import ConfirmDialog from "@/components/dashboard/ConfirmDialog";
 import DataTable, {
   type DataTableColumn,
 } from "@/components/dashboard/DataTable";
-import DemoDataNotice from "@/components/dashboard/DemoDataNotice";
 import EmptyState from "@/components/dashboard/EmptyState";
 import ErrorState from "@/components/dashboard/ErrorState";
 import ListingThumb from "@/components/dashboard/ListingThumb";
 import PageHeader from "@/components/dashboard/PageHeader";
+import Pagination from "@/components/dashboard/Pagination";
 import RatingStars from "@/components/dashboard/RatingStars";
 import SearchFilterBar, {
   type SearchFilterSelect,
@@ -26,21 +26,22 @@ import {
   secondaryButtonClass,
   subtleButtonClass,
 } from "@/components/dashboard/styles";
-import { ReportedBadge } from "@/components/dashboard/admin/AdminBadges";
 import { cn, formatDate } from "@/lib/format";
 import {
   deleteAdminReview,
   getAdminReviews,
 } from "@/lib/services/admin";
-import type { AdminReview } from "@/lib/types/admin";
+import type {
+  AdminReview,
+  PaginatedAdminReviews,
+} from "@/lib/types/admin";
 
-const SEARCH_DEBOUNCE_MS = 350;
+const PAGE_SIZE = 10;
 
 const DANGER_SUBTLE_BUTTON_CLASS =
   "inline-flex h-9 items-center justify-center gap-1.5 rounded-full border border-rose-200 bg-rose-50 px-3.5 text-xs font-semibold text-rose-600 transition hover:bg-rose-100 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-rose-100 disabled:pointer-events-none disabled:opacity-60";
 
 type RatingFilter = "all" | "1" | "2" | "3" | "4" | "5";
-type ReportedFilter = "all" | "reported";
 
 const RATING_OPTIONS: Array<{ label: string; value: RatingFilter }> = [
   { label: "All ratings", value: "all" },
@@ -51,22 +52,14 @@ const RATING_OPTIONS: Array<{ label: string; value: RatingFilter }> = [
   { label: "1 star", value: "1" },
 ];
 
-const REPORTED_OPTIONS: Array<{ label: string; value: ReportedFilter }> = [
-  { label: "All reviews", value: "all" },
-  { label: "Reported only", value: "reported" },
-];
-
 type ReviewsResult = {
   key: string;
-  data: AdminReview[];
-  isMock: boolean;
+  data: PaginatedAdminReviews;
 };
 
 export default function AdminReviewsView() {
-  const [searchInput, setSearchInput] = useState("");
-  const [search, setSearch] = useState("");
   const [rating, setRating] = useState<RatingFilter>("all");
-  const [reported, setReported] = useState<ReportedFilter>("all");
+  const [page, setPage] = useState(1);
   const [reloadKey, setReloadKey] = useState(0);
 
   const [deleteTarget, setDeleteTarget] = useState<AdminReview | null>(null);
@@ -76,26 +69,21 @@ export default function AdminReviewsView() {
     null,
   );
 
-  useEffect(() => {
-    const timer = window.setTimeout(() => {
-      setSearch(searchInput.trim());
-    }, SEARCH_DEBOUNCE_MS);
-
-    return () => window.clearTimeout(timer);
-  }, [searchInput]);
-
-  const requestKey = `admin-reviews-${reloadKey}`;
+  const requestKey = `${page}|${rating}|${reloadKey}`;
 
   useEffect(() => {
     let cancelled = false;
 
-    getAdminReviews()
+    getAdminReviews({
+      rating: rating === "all" ? "all" : Number(rating),
+      page,
+      limit: PAGE_SIZE,
+    })
       .then((response) => {
         if (cancelled) return;
         setResult({
           key: requestKey,
           data: response.data,
-          isMock: response.isMock,
         });
         setError(null);
       })
@@ -113,66 +101,34 @@ export default function AdminReviewsView() {
     return () => {
       cancelled = true;
     };
-  }, [requestKey]);
+  }, [requestKey, page, rating]);
 
   const loading = result?.key !== requestKey && error?.key !== requestKey;
   const current = result?.key === requestKey ? result : null;
   const errorMessage = error?.key === requestKey ? error.message : null;
 
-  const reviews = current?.data ?? [];
-  const needle = search.toLowerCase();
-
-  const filtered = reviews.filter((review) => {
-    if (rating !== "all" && review.rating !== Number(rating)) return false;
-    if (reported === "reported" && !review.flagged) return false;
-    if (!needle) return true;
-
-    const haystack = [
-      review.id,
-      review.reviewer.name,
-      review.reviewer.email ?? "",
-      review.seller.name,
-      review.seller.businessName ?? "",
-      review.listing.title,
-      review.comment,
-    ]
-      .join(" ")
-      .toLowerCase();
-    return haystack.includes(needle);
-  });
-
-  const averageRating =
-    reviews.length > 0
-      ? reviews.reduce((sum, review) => sum + review.rating, 0) /
-        reviews.length
-      : 0;
-  const reportedCount = reviews.filter((review) => review.flagged).length;
-  const hasActiveFilters =
-    Boolean(search) || rating !== "all" || reported !== "all";
+  const reviews = current?.data.data ?? [];
+  const pagination = current?.data.pagination ?? null;
+  const totalPages =
+    pagination?.totalPages ??
+    Math.max(1, Math.ceil((pagination?.total ?? 0) / PAGE_SIZE));
+  const hasActiveFilters = rating !== "all";
 
   const ratingFilter: SearchFilterSelect = {
     id: "admin-review-rating",
     label: "Filter reviews by rating",
     value: rating,
-    onChange: (value) => setRating(value as RatingFilter),
+    onChange: (value) => {
+      setRating(value as RatingFilter);
+      setPage(1);
+    },
     options: RATING_OPTIONS,
     className: "lg:w-40",
   };
 
-  const reportedFilter: SearchFilterSelect = {
-    id: "admin-review-reported",
-    label: "Filter reviews by report status",
-    value: reported,
-    onChange: (value) => setReported(value as ReportedFilter),
-    options: REPORTED_OPTIONS,
-    className: "lg:w-44",
-  };
-
   function clearFilters() {
-    setSearchInput("");
-    setSearch("");
     setRating("all");
-    setReported("all");
+    setPage(1);
   }
 
   function refresh() {
@@ -186,8 +142,9 @@ export default function AdminReviewsView() {
 
   async function runDelete() {
     if (!deleteTarget) return;
-    await deleteAdminReview(deleteTarget.id);
-    toast.success("Review removed from the marketplace.");
+    const response = await deleteAdminReview(deleteTarget.id);
+    toast.success(response.message || "Review removed from the marketplace.");
+    setDeleteTarget(null);
     refresh();
   }
 
@@ -212,12 +169,9 @@ export default function AdminReviewsView() {
                 {review.reviewer.email}
               </p>
             ) : null}
-            <div className="mt-1.5 flex flex-wrap items-center gap-2">
-              <span className="text-[11px] text-slate-400">
-                {formatDate(review.createdAt)}
-              </span>
-              {review.flagged ? <ReportedBadge /> : null}
-            </div>
+            <p className="mt-1 text-[11px] text-slate-400">
+              {formatDate(review.createdAt)}
+            </p>
           </div>
         </div>
       ),
@@ -267,6 +221,16 @@ export default function AdminReviewsView() {
       ),
     },
     {
+      key: "date",
+      header: "Date",
+      mobileLabel: "Date",
+      cell: (review) => (
+        <span className="whitespace-nowrap text-xs text-slate-500">
+          {formatDate(review.createdAt)}
+        </span>
+      ),
+    },
+    {
       key: "comment",
       header: "Comment",
       mobile: "full",
@@ -307,7 +271,7 @@ export default function AdminReviewsView() {
       <PageHeader
         eyebrow="Community feedback"
         title="Reviews"
-        description="Keep buyer feedback honest and helpful. Remove reviews that contain abuse, spam or personal attacks."
+        description="Keep buyer feedback honest and helpful. Remove reviews that contain abuse, spam or fraudulent claims."
         action={
           <button
             type="button"
@@ -332,17 +296,11 @@ export default function AdminReviewsView() {
         />
       ) : (
         <>
-          <DemoDataNotice
-            show={Boolean(current?.isMock)}
-            message="Preview data — the admin reviews API isn't connected yet, so this moderation queue uses sample reviews from src/lib/mock. Search, filters and removal work on the sample set."
-          />
-
           <SearchFilterBar
-            searchValue={searchInput}
-            onSearchChange={setSearchInput}
-            searchLabel="Search reviews"
-            searchPlaceholder="Search by reviewer, seller, listing or comment…"
-            filters={[ratingFilter, reportedFilter]}
+            searchValue=""
+            onSearchChange={() => {}}
+            searchLabel="Reviews filter"
+            filters={[ratingFilter]}
             actions={
               hasActiveFilters ? (
                 <button
@@ -351,56 +309,33 @@ export default function AdminReviewsView() {
                   className={cn(subtleButtonClass, "h-11 px-4")}
                 >
                   <X className="size-3.5" aria-hidden="true" />
-                  Clear filters
+                  Clear filter
                 </button>
               ) : undefined
             }
+            className="[&>label:first-child]:hidden"
           />
 
           <DataTable<AdminReview>
             columns={columns}
-            rows={filtered}
+            rows={reviews}
             getRowKey={(review) => review.id}
             loading={loading}
-            skeletonRows={6}
+            skeletonRows={PAGE_SIZE}
             title="Community reviews"
             description={
-              current
-                ? `Showing ${filtered.length} of ${reviews.length} ${
-                    reviews.length === 1 ? "review" : "reviews"
+              current && pagination
+                ? `${pagination.total.toLocaleString("en-US")} ${
+                    pagination.total === 1 ? "review" : "reviews"
                   } across the marketplace.`
                 : undefined
-            }
-            headerAction={
-              !loading && current && reviews.length > 0 ? (
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="inline-flex items-center gap-2 rounded-full bg-brand-50/80 px-3 py-1.5 ring-1 ring-brand-100/70">
-                    <RatingStars
-                      rating={Math.round(averageRating)}
-                      size="sm"
-                    />
-                    <span className="text-[11px] font-semibold text-brand-800">
-                      {averageRating.toFixed(1)} / 5 average
-                    </span>
-                  </span>
-                  {reportedCount > 0 ? (
-                    <span className="inline-flex items-center gap-1.5 rounded-full bg-rose-50 px-3 py-1.5 text-[11px] font-semibold text-rose-700 ring-1 ring-rose-200/80">
-                      {reportedCount} reported
-                    </span>
-                  ) : null}
-                </div>
-              ) : undefined
             }
             emptyState={
               hasActiveFilters ? (
                 <EmptyState
                   icon={MessageSquareText}
-                  title="No reviews match your filters"
-                  description={
-                    search
-                      ? `We couldn't find any reviews matching “${search}”. Try a different search or reset the filters.`
-                      : "There are no reviews matching this rating and report combination right now."
-                  }
+                  title="No reviews match this rating"
+                  description="There are no reviews with the selected star rating right now. Try another rating or clear the filter."
                   action={
                     <button
                       type="button"
@@ -408,7 +343,7 @@ export default function AdminReviewsView() {
                       className={secondaryButtonClass}
                     >
                       <X className="size-4" aria-hidden="true" />
-                      Clear filters
+                      Clear filter
                     </button>
                   }
                 />
@@ -419,6 +354,22 @@ export default function AdminReviewsView() {
                   description="Reviews left by buyers after delivered orders will appear here for moderation."
                 />
               )
+            }
+            footer={
+              !loading && current && reviews.length > 0 && pagination ? (
+                <Pagination
+                  page={pagination.page}
+                  totalPages={totalPages}
+                  totalItems={pagination.total}
+                  pageSize={pagination.limit || PAGE_SIZE}
+                  onPageChange={(nextPage) => {
+                    setPage(nextPage);
+                    if (typeof window !== "undefined") {
+                      window.scrollTo({ top: 0, behavior: "smooth" });
+                    }
+                  }}
+                />
+              ) : undefined
             }
           />
         </>
@@ -441,8 +392,9 @@ export default function AdminReviewsView() {
               <span className="font-semibold text-ink">
                 {deleteTarget.listing.title}
               </span>{" "}
-              from the marketplace. The seller&apos;s rating average will update
-              right away, and this can&apos;t be undone.
+              from the marketplace. Use this for abusive, spam or fraudulent
+              reviews. The seller&apos;s rating average will update right away,
+              and this can&apos;t be undone.
             </>
           ) : (
             ""
