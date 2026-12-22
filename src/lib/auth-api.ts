@@ -149,9 +149,12 @@ export function signIn(input: SignInInput) {
   return authRequest<AuthResponse>("/sign-in/email", input);
 }
 
+// ছবি আগে Cloudinary-তে আপলোড হয়; database-এ শুধু ছোট https লিংক যায়
 async function uploadProfileImage(dataUrl: string): Promise<string> {
-  const apiKey = process.env.NEXT_PUBLIC_IMGBB_API_KEY;
-  if (!apiKey) {
+  const cloudName = process.env.NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME?.trim();
+  const preset = process.env.NEXT_PUBLIC_CLOUDINARY_UPLOAD_PRESET?.trim();
+
+  if (!cloudName || !preset) {
     throw new AuthApiError(
       "Image upload isn't configured. Please contact support.",
       500,
@@ -159,16 +162,27 @@ async function uploadProfileImage(dataUrl: string): Promise<string> {
     );
   }
 
-  const base64 = dataUrl.includes(",") ? dataUrl.split(",")[1] : dataUrl;
+  let blob: Blob;
+  try {
+    blob = await (await fetch(dataUrl)).blob();
+  } catch {
+    throw new AuthApiError(
+      "We couldn't read your photo. Please choose another image.",
+      400,
+      "UPLOAD_READ_FAILED",
+    );
+  }
+
   const formData = new FormData();
-  formData.append("image", base64);
+  formData.append("file", blob);
+  formData.append("upload_preset", preset);
 
   let response: Response;
   try {
-    response = await fetch(`https://api.imgbb.com/1/upload?key=${apiKey}`, {
-      method: "POST",
-      body: formData,
-    });
+    response = await fetch(
+      `https://api.cloudinary.com/v1_1/${cloudName}/image/upload`,
+      { method: "POST", body: formData },
+    );
   } catch {
     throw new AuthApiError(
       "We couldn't upload your photo. Check your connection and try again.",
@@ -178,8 +192,7 @@ async function uploadProfileImage(dataUrl: string): Promise<string> {
   }
 
   const result = await response.json().catch(() => null);
-  const url: string | undefined = result?.data?.url;
-   
+  const url: string | undefined = result?.secure_url;
 
   if (!response.ok || !url) {
     throw new AuthApiError(
