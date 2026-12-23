@@ -21,7 +21,7 @@ export default function AboutCta() {
       className="relative isolate pb-14 sm:pb-16 lg:pb-20"
     >
       <div className="relative mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-        {/* Royal-blue band, styled to match the newsletter panel */}
+       
         <div className="relative isolate overflow-hidden rounded-3xl bg-brand-600 px-6 py-12 text-center shadow-[0_30px_80px_-32px_rgba(11,23,69,0.6)] ring-1 ring-white/10 sm:px-10 sm:py-14 lg:px-14 lg:py-16">
           <div
             aria-hidden="true"
