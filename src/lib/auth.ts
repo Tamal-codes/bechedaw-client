@@ -3,11 +3,23 @@ import { mongodbAdapter } from "better-auth/adapters/mongodb";
 import { jwt } from "better-auth/plugins";
 import { MongoClient } from "mongodb";
 
-const client = new MongoClient(process.env.MONGODB_URI as string);
+// Vercel-এর মতো serverless পরিবেশে একই connection বারবার ব্যবহারের জন্য global-এ রাখা হয়
+const globalForMongo = globalThis as unknown as { _bechedawMongo?: MongoClient };
+
+const client =
+  globalForMongo._bechedawMongo ??
+  new MongoClient(process.env.MONGODB_URI as string, {
+    maxPoolSize: 5,
+    serverSelectionTimeoutMS: 10000,
+  });
+
+globalForMongo._bechedawMongo = client;
+
 const db = client.db(process.env.DB_NAME || "bechedaw");
 
 export const auth = betterAuth({
-  database: mongodbAdapter(db, { client }),
+  // client না দিলে transaction ব্যবহার হয় না; এতে connection বন্ধ হওয়ার সমস্যা আসে না
+  database: mongodbAdapter(db),
   baseURL: process.env.BETTER_AUTH_URL,
   secret: process.env.BETTER_AUTH_SECRET,
 
