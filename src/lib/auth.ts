@@ -46,6 +46,7 @@ export const auth = betterAuth({
       create: {
         before: async (user) => {
           // নিরাপত্তা: কেউ admin হয়ে register করতে পারবে না
+          // asdf
           const wantsToSell = (user as { role?: string }).role === "seller";
           return {
             data: {
